@@ -11386,6 +11386,9 @@ def waiting_route():
         for call in list(_LIVE_CALLS.get('by_uniq', {}).values()):
             if call.get('picked_up') or call.get('ended') or call.get('outbound'):
                 continue
+            # still in the menu: the phone system has not offered it to an agent yet
+            if not call.get('ringing_at'):
+                continue
             if now_t - (call.get('event_t') or 0) > 90:
                 continue
             if str(call.get('uniq') or '') in in_table:
@@ -15621,7 +15624,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'reviews-fold-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'waiting-queue-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

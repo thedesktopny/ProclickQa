@@ -2392,34 +2392,52 @@ def call_search(phone=None, extension=None, days=90, limit=60):
 
 
 def waiting_now():
-    """Callers holding right now — started, nobody has picked up, not ended.
+    """Callers waiting for an agent right now.
 
-    This is the number that matters on a busy floor: not how many calls are
-    happening, but how many people are listening to hold music.
+    Only from the moment the phone system starts offering the caller to agents
+    (its first queue report, a QueueInfo row) until someone picks up or the
+    call ends — moving from one agent to the next still counts as waiting.
+    The menu before that (greeting, choosing the account, etc.) is NOT counted
+    (David, Nov 30: "not before"). The waiting time is measured from the first
+    queue report, not from when the caller dialled.
+
+    Safety net: a call open 4+ minutes with no queue report at all is counted
+    anyway (flagged no_queue_word), so a missing report can never hide a caller.
     """
     conn = _connect(); cu = conn.cursor()
-    out = {'waiting': [], 'count': 0, 'longest_seconds': 0}
+    out = {'waiting': [], 'count': 0, 'longest_seconds': 0, 'in_menu': 0}
     try:
+        link = _queue_link_column(cu) or 'CallLogId'
         cu.execute("""SELECT c.Id, c.Phone, c.Started, c.CalledExtension, c.CallersName,
-                             DATEDIFF(second, c.Started, GETDATE()), c.AstriskUniqId, c.DialStatus
+                             DATEDIFF(second, c.Started, GETDATE()), c.AstriskUniqId, c.DialStatus,
+                             q.FirstQueued, DATEDIFF(second, q.FirstQueued, GETDATE())
                       FROM PhoneCallsLog c
+                      OUTER APPLY (SELECT MIN(qi.Created) AS FirstQueued FROM QueueInfo qi
+                                   WHERE qi.[%s] = c.Id) q
                       WHERE c.Ended IS NULL
                         AND c.PickedUpTime IS NULL
                         AND ISNULL(c.IsOutbound, 0) = 0
                         AND c.Started >= DATEADD(minute, -30, GETDATE())
-                      ORDER BY c.Started""")
+                      ORDER BY c.Started""" % link)
         while True:
             r = cu.fetchone()
             if not r:
                 break
-            secs = int(r[5] or 0)
+            total = int(r[5] or 0)
             # a call still open after half an hour is almost certainly a row
             # nobody closed, not somebody genuinely holding
-            if secs > 1800:
+            if total > 1800:
                 continue
+            queued = r[8] is not None or (r[7] or '').strip().upper() == 'QUEUE'
+            if not queued and total < 240:
+                out['in_menu'] += 1
+                continue
+            secs = max(0, int(r[9])) if r[8] is not None else total
             out['waiting'].append({
                 'call_id': int(r[0]), 'phone': r[1], 'started': _plain(r[2]),
+                'queued_at': _plain(r[8]) if r[8] is not None else None,
                 'called': r[3], 'caller_name': r[4], 'seconds': secs,
+                'total_seconds': total, 'no_queue_word': not queued,
                 'uniq': (str(r[6]).strip() if r[6] else None),
                 'status': ((r[7] or '').strip() or None)})
         out['count'] = len(out['waiting'])
@@ -2566,7 +2584,7 @@ def _queue_link_column(cu):
             if not r:
                 break
             names.append(r[0])
-        for wanted in ('PhoneCallLogId', 'PhoneCallsLogId', 'CallId', 'CallID',
+        for wanted in ('CallLogId', 'PhoneCallLogId', 'PhoneCallsLogId', 'CallId', 'CallID',
                        'PhoneCallId', 'LogId'):
             for actual in names:
                 if actual.lower() == wanted.lower():
