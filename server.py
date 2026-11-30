@@ -7706,12 +7706,12 @@ def _phone_status_syncer():
                             out = {'ok': False, 'error': str(ex)[:200]}
                         out['at'] = datetime.utcnow().isoformat() + 'Z'
                         try:
-                            lc.execute("SELECT value FROM app_settings WHERE key = 'worklink_last_id'")
+                            lc.execute("SELECT value FROM app_settings WHERE key = 'worklink_last_id_v2'")
                             r1 = lc.fetchone()
                             wl = cms_write.link_work_to_calls(int(r1[0]) if r1 and r1[0] else None)
                             if wl.get('up_to') is not None:
                                 lc.execute("""INSERT INTO app_settings (key, value, updated_at)
-                                              VALUES ('worklink_last_id', %s, NOW())
+                                              VALUES ('worklink_last_id_v2', %s, NOW())
                                               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()""",
                                            (str(wl['up_to']),))
                             out['worklink'] = wl
@@ -15621,7 +15621,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'work-calls-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'work-calls-2'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

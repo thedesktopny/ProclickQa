@@ -2489,7 +2489,7 @@ def link_work_to_calls(last=None, batch=300):
             last = int(cu.fetchone()[0] or 0)
         last = int(last)
         cu.execute("""SELECT TOP %d w.Id, w.StartTime, w.EndTime, LTRIM(RTRIM(e.Extension)), w.AccountId,
-                             CASE WHEN w.PhoneCallId IS NULL THEN 1 ELSE 0 END,
+                             CASE WHEN ISNULL(w.PhoneCallId, 0) = 0 THEN 1 ELSE 0 END,
                              CASE WHEN (w.EndTime IS NOT NULL AND w.EndTime < DATEADD(minute, -2, GETDATE()))
                                     OR w.StartTime < DATEADD(hour, -12, GETDATE()) THEN 1 ELSE 0 END
                       FROM AccountWork w LEFT JOIN Employee e ON e.Id = w.EmployeeId
@@ -2539,7 +2539,8 @@ def link_work_to_calls(last=None, batch=300):
                              + [ws, ws, end, end, end, end, ws]))
             m = cu.fetchone()
             if m:
-                cu.execute('UPDATE AccountWork SET PhoneCallId = %s WHERE Id = %s AND PhoneCallId IS NULL',
+                # the old CMS stores 0 (not empty) for "no call"
+                cu.execute('UPDATE AccountWork SET PhoneCallId = %s WHERE Id = %s AND ISNULL(PhoneCallId, 0) = 0',
                            (int(m[0]), wid))
                 out['linked'] += cu.rowcount or 0
         conn.commit()
