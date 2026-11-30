@@ -7706,6 +7706,18 @@ def _phone_status_syncer():
                             out = {'ok': False, 'error': str(ex)[:200]}
                         out['at'] = datetime.utcnow().isoformat() + 'Z'
                         try:
+                            lc.execute("SELECT value FROM app_settings WHERE key = 'worklink_last_id'")
+                            r1 = lc.fetchone()
+                            wl = cms_write.link_work_to_calls(int(r1[0]) if r1 and r1[0] else None)
+                            if wl.get('up_to') is not None:
+                                lc.execute("""INSERT INTO app_settings (key, value, updated_at)
+                                              VALUES ('worklink_last_id', %s, NOW())
+                                              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()""",
+                                           (str(wl['up_to']),))
+                            out['worklink'] = wl
+                        except Exception as e:
+                            out['worklink'] = {'error': str(e)[:160]}
+                        try:
                             _store_phone_live(lc, out.pop('ast', None) or {})
                         except Exception as e:
                             print('[phone-sync] live store: ' + str(e)[:120], flush=True)
@@ -7716,7 +7728,7 @@ def _phone_status_syncer():
                                       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value,
                                                                       updated_at = NOW()""",
                                    (json.dumps({k: out.get(k) for k in
-                                                ('ok', 'at', 'agents', 'on_phone', 'error', 'errors', 'summary', 'phones', 'orphans')}
+                                                ('ok', 'at', 'agents', 'on_phone', 'error', 'errors', 'summary', 'phones', 'orphans', 'worklink')}
                                                | {'changed': len(out.get('changed') or [])}),))
                     finally:
                         lc.execute('SELECT pg_advisory_unlock(%s)', (_PHONE_SYNC_LOCK_KEY,))
@@ -15609,7 +15621,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'signout-only-real'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'work-calls-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

@@ -2459,6 +2459,96 @@ def phone_status_sync(apply=True):
             'orphans': orphans, 'ast': ast}
 
 
+WORKLINK_BACKFILL_DAYS = 60
+
+
+def link_work_to_calls(last=None, batch=300):
+    """Work started from the customer page (not from the call) has no call
+    linked, so the customer's history shows no recording and nobody can see
+    which call it was for (David, Nov 29).
+
+    Once a piece of work is FINISHED (its note saved, EndTime set — plus two
+    minutes for the call's own record to land), and it still has no call, this
+    looks at who that agent was on the phone with during the work and links
+    that call:
+      1. a call with this customer's own numbers (from 90 minutes before the
+         work started until it ended), else
+      2. the call the agent was on during the work — the one overlapping it
+         the most (the customer may be using another account, which is exactly
+         when the numbers don't match).
+    Works through the backlog (60 days) a batch at a time, then keeps up.
+    Writes only AccountWork.PhoneCallId, and only where it was empty. Work
+    left open for more than 12 hours is judged by its start alone."""
+    conn = cms_db._connect()
+    out = {'checked': 0, 'linked': 0}
+    try:
+        cu = conn.cursor()
+        if last is None:
+            cu.execute("SELECT ISNULL(MIN(Id),0) - 1 FROM AccountWork WHERE StartTime >= DATEADD(day, -%d, GETDATE())"
+                       % WORKLINK_BACKFILL_DAYS)
+            last = int(cu.fetchone()[0] or 0)
+        last = int(last)
+        cu.execute("""SELECT TOP %d w.Id, w.StartTime, w.EndTime, LTRIM(RTRIM(e.Extension)), w.AccountId,
+                             CASE WHEN w.PhoneCallId IS NULL THEN 1 ELSE 0 END,
+                             CASE WHEN (w.EndTime IS NOT NULL AND w.EndTime < DATEADD(minute, -2, GETDATE()))
+                                    OR w.StartTime < DATEADD(hour, -12, GETDATE()) THEN 1 ELSE 0 END
+                      FROM AccountWork w LEFT JOIN Employee e ON e.Id = w.EmployeeId
+                      WHERE w.Id > %%s ORDER BY w.Id""" % int(batch), (last,))
+        rows = cu.fetchall()
+        up_to = last
+        blocked = False
+        for wid, ws, we, ext, aid, empty, ready in rows:
+            if not ready:
+                blocked = True             # not finished yet — the bookmark stays before it
+                continue
+            if not blocked:
+                up_to = int(wid)
+            if not empty or not ext or not ws:
+                continue
+            out['checked'] += 1
+            end = we or ws
+            phones = set()
+            try:
+                cu.execute('SELECT Phone, HomePhone, Mobile, OtherPhone FROM Account WHERE Id = %s', (aid,))
+                for p in (cu.fetchone() or ()):
+                    d = ''.join(ch for ch in str(p or '') if ch.isdigit())
+                    if len(d) >= 10:
+                        phones.add(d[-10:])
+                cu.execute('SELECT Phone FROM AccountAssociatedPhoneNumber WHERE AccountId = %s', (aid,))
+                for (p,) in cu.fetchall():
+                    d = ''.join(ch for ch in str(p or '') if ch.isdigit())
+                    if len(d) >= 10:
+                        phones.add(d[-10:])
+            except Exception:
+                pass
+            ph = sorted(phones)[:8] or ['-']
+            pin = ','.join(['%s'] * len(ph))
+            overlap = ("(c.Started <= DATEADD(minute, 1, %s) "
+                       "AND ISNULL(c.Ended, '29991231') >= DATEADD(minute, -2, %s))")
+            cu.execute(("""SELECT TOP 1 c.Id FROM PhoneCallsLog c
+                           WHERE c.Started BETWEEN DATEADD(minute, -90, %%s) AND DATEADD(minute, 1, %%s)
+                             AND (LTRIM(RTRIM(c.PickedUpBy)) = %%s OR LTRIM(RTRIM(c.Agent)) = %%s)
+                             AND ( RIGHT(c.Phone, 10) IN (%s) OR %s )
+                           ORDER BY CASE WHEN RIGHT(c.Phone, 10) IN (%s) THEN 0 ELSE 1 END,
+                                    CASE WHEN %s THEN 0 ELSE 1 END,
+                                    DATEDIFF(second,
+                                      CASE WHEN c.Started > %%s THEN c.Started ELSE %%s END,
+                                      CASE WHEN ISNULL(c.Ended, %%s) < %%s THEN ISNULL(c.Ended, %%s) ELSE %%s END) DESC,
+                                    ABS(DATEDIFF(second, c.Started, %%s))""") % (pin, overlap, pin, overlap),
+                       tuple([ws, end, ext, ext] + ph + [end, ws] + ph + [end, ws]
+                             + [ws, ws, end, end, end, end, ws]))
+            m = cu.fetchone()
+            if m:
+                cu.execute('UPDATE AccountWork SET PhoneCallId = %s WHERE Id = %s AND PhoneCallId IS NULL',
+                           (int(m[0]), wid))
+                out['linked'] += cu.rowcount or 0
+        conn.commit()
+        out['up_to'] = up_to
+        return out
+    finally:
+        conn.close()
+
+
 def _close_orphan_calls():
     """Close calls whose end was never reported (e.g. while the old CMS was off,
     Nov 24 2026), so agents don't show "on a call for 3 hours":
