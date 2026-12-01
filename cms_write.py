@@ -742,9 +742,12 @@ def send_text(account_id, message, who, media_url=None, to=None):
         digits = ''.join(ch for ch in str(to) if ch.isdigit())
         if len(digits) == 11 and digits.startswith('1'):
             digits = digits[1:]
-        if len(digits) != 10:
+        # 3-6 digits is a short code (Amazon, banks, verification services) —
+        # allowed, so a code can be texted to one (David, Dec 1 2026). Sent
+        # as typed; if BulkVS or the carrier refuses it, that error is shown.
+        if len(digits) != 10 and not (3 <= len(digits) <= 6):
             conn.close()
-            raise WriteRefused('"%s" is not a ten-digit phone number.' % to)
+            raise WriteRefused('"%s" is not a ten-digit phone number or a short code.' % to)
         their_number = digits
     our_number = (our_number or '').strip()
     name = ('%s %s' % (first or '', last or '')).strip()

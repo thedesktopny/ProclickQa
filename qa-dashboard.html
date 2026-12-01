@@ -10548,14 +10548,31 @@ function cfFilterChanged(typing){
   clearTimeout(cfDebounce);
   cfDebounce = setTimeout(() => loadCallFlow(true), typing ? 500 : 0);
 }
-function cfFillAgents(){
+/* Every current agent, not just whoever is clocked in right now — it used to be
+   filled once from the floor, so at night it showed only the few on shift
+   (Rowena, Dec 1). Loaded once from the agent list; the floor is the fallback. */
+let cfAgentsLoaded = false, cfAgentsLoading = false;
+async function cfFillAgents(){
   const sel = document.getElementById('cf-ext');
-  if(!sel || sel.options.length > 1 || !lvData || !(lvData.agents || []).length) return;
+  if(!sel || cfAgentsLoaded || cfAgentsLoading) return;
+  let list = [];
+  cfAgentsLoading = true;
+  try{
+    const r = await API.get('/api/agent-list');
+    list = (r.agents || []).filter(a => a.extension && !a.left_firm);
+  }catch(e){ list = []; }
+  cfAgentsLoading = false;
+  const fromFloor = !list.length;
+  if(fromFloor) list = (lvData && lvData.agents || []).filter(a => a.extension);
+  if(!list.length) return;
+  const seen = new Set();
+  list = list.filter(a => !seen.has(a.extension) && seen.add(a.extension));
   const keep = sel.value;
-  sel.innerHTML = '<option value="">All agents</option>' + lvData.agents
-    .filter(a => a.extension).slice().sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+  sel.innerHTML = '<option value="">All agents</option>' + list.slice()
+    .sort((x, y) => (x.name || '').localeCompare(y.name || ''))
     .map(a => `<option value="${esc(a.extension)}">${esc(a.name)} · ${esc(a.extension)}</option>`).join('');
   sel.value = keep;
+  if(!fromFloor) cfAgentsLoaded = true;   // the floor-only list is tried again next time
 }
 
 async function loadCallFlow(force){
@@ -13693,7 +13710,7 @@ function cuSmsNew(){
   const el = document.getElementById('sms-new-to');
   let d = String(el && el.value || '').replace(/\D/g,'');
   if(d.length === 11 && d[0] === '1') d = d.slice(1);
-  if(d.length !== 10){ showToast('Type a ten-digit phone number', true); return; }
+  if(d.length !== 10 && !(d.length >= 3 && d.length <= 6)){ showToast('Type a ten-digit phone number, or a short code (3-6 digits)', true); return; }
   cuSmsTo = d; cuTab('sms');
   setTimeout(()=>document.getElementById('sms-text')?.focus(), 50);
 }
@@ -14141,9 +14158,9 @@ function cuTab(which){
               : '<div class="payhint" style="margin:auto;text-align:center;">No messages with this number yet.' + (canText ? '<br>Write the first one below.' : '') + '</div>'}
           </div>
           ${canText && cuSmsTo && cuSmsTo.length < 10 ? `
-          <div style="padding:12px 16px;border-top:1px solid var(--border);font-size:12px;color:var(--text3);">
-            This is an automated short code (codes and alerts). It can't be texted back.</div>` : ''}
-          ${canText && !(cuSmsTo && cuSmsTo.length < 10) ? `
+          <div style="padding:8px 16px 0;border-top:1px solid var(--border);font-size:12px;color:var(--text3);">
+            This is a short code (codes and alerts). Texting it works only if the service accepts replies — if it is refused, the reason shows here.</div>` : ''}
+          ${canText ? `
           <div id="sms-attached" style="display:none;padding:0 12px;"></div>
           <div class="sx-compose" id="sms-compose" ondragover="cuDragOver(event)" ondragleave="cuDragLeave()" ondrop="cuDrop(event)">
             <input type="file" id="sms-file" style="display:none;" multiple
