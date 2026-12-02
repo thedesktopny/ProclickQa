@@ -1308,7 +1308,7 @@ input[type="checkbox"]:focus-visible{ box-shadow:0 0 0 3px rgba(123,108,246,.2);
       <div class="user-role" id="sidebar-role">Admin</div>
     </div>
     <button id="theme-btn" onclick="toggleTheme()" style="margin-left:auto;background:none;border:none;color:var(--text3);cursor:pointer;font-size:16px;" title="Light / dark screen">☀️</button>
-    <button onclick="doLogout()" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:16px;" title="Logout">⏻</button>
+    <button onclick="confirmSignOut()" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:16px;" title="Sign out">⏻</button>
   </div>
 </aside>
 
@@ -6918,11 +6918,8 @@ function portalApply(name, isManager){
       html += '<div class="nav-section"><div class="nav-label">More</div>'
             + rest.map(p => item(p, false)).join('') + '</div>';
     }
-    html += '<div class="nav-section"><div class="nav-label">Account</div>'
-          + '<div class="nav-item" id="theme-nav" onclick="toggleTheme()"><span class="icon">☀️</span>Light screen</div>'
-          + '<div class="nav-item" onclick="portalSignOut()"><span class="icon">↩︎</span>Sign out</div>'
-          + '</div>';
     scroll.innerHTML = html;
+    portalFooter(name);
     themeLabels();
   }
   // banners about QA call processing mean nothing here
@@ -7064,7 +7061,7 @@ function breakLock(j){
         <button id="brk-lock-back" class="clk-btn" style="width:100%;padding:12px;font-size:15px;"
                 onclick="this.disabled=true;this.textContent='One moment…';clockDo('back')">Back to work</button>
         <div style="margin-top:12px;font-size:12px;"><a href="#" style="color:var(--text3,#666);"
-             onclick="event.preventDefault();portalSignOut()">Sign out</a></div>
+             onclick="event.preventDefault();confirmSignOut()">Sign out</a></div>
       </div>`;
     // swallow every key press and click that isn't on the card itself
     el.addEventListener('keydown', e => e.stopPropagation(), true);
@@ -7213,6 +7210,26 @@ async function clockDo(action){
    ticket. A QA reviewer also gets a VoiceGuard token, and several timers keep
    polling — left running they fire off requests with no sign-in, which is what
    produced the "your sign-in has expired" bar straight after signing out. */
+/* The footer card shows the person who is signed in — their own name and
+   extension, not the built-in "David / Admin" placeholder. */
+function portalFooter(name){
+  let me = {};
+  try{ me = JSON.parse(localStorage.getItem('portal_me') || '{}') || {}; }catch(e){}
+  const nm = name || me.name || '';
+  const role = me.is_admin ? 'Admin' : me.is_manager ? 'Manager' : me.is_team_leader ? 'Team leader' : 'Agent';
+  const set = (id, v) => { const el = document.getElementById(id); if(el) el.textContent = v; };
+  set('sidebar-name', nm || 'Signed in');
+  set('sidebar-role', (me.extension ? 'ext ' + me.extension + ' · ' : '') + role);
+  set('sidebar-avatar', nm.split(/\s+/).filter(Boolean).map(w => w[0]).join('').toUpperCase().slice(0, 2) || '?');
+}
+
+/* Asks before signing out — the button sits right under the menu and is easy
+   to hit by mistake, and signing out ends the shift's session. */
+function confirmSignOut(){
+  if(!confirm('Sign out of the CMS?')) return;
+  if(typeof IS_PORTAL !== 'undefined' && IS_PORTAL) portalSignOut(); else doLogout();
+}
+
 async function portalSignOut(){
   // stop everything that polls, before anything is cleared
   [inTimer, cfTimer, lvTimer, acTimer, smsTimer, clkTimer].forEach(t => {
@@ -7258,11 +7275,13 @@ async function portalSignOut(){
 function portalRemember(me){
   try{
     localStorage.setItem('portal_me', JSON.stringify({
-      name: me.name, pages: me.pages || [],
+      name: me.name, extension: me.extension || null, pages: me.pages || [],
       is_manager: !!me.is_manager, is_admin: !!me.is_admin, is_qa: !!me.is_qa,
       is_team_leader: !!me.is_team_leader,
     }));
   }catch(e){}
+  // a fresh answer from the server (extension included) updates the footer at once
+  try{ if(typeof portalFooter === 'function' && portalTicket) portalFooter(me.name); }catch(e){}
 }
 
 async function portalBoot(){
