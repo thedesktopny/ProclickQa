@@ -14311,15 +14311,17 @@ function pvPaint(){
     if(b.dataset.busy) return;
     b.disabled = !m;
     b.style.opacity = m ? '1' : '.45';
-    b.title = m ? 'Sign in on ' + m + ' — the password is filled in without being shown'
-                : 'Open ' + sites[0] + ' in the customer window first';
+    b.title = !pvIncog ? 'Turn on "Allow in Incognito" for ProClick Secure Fill (chrome://extensions → Details)'
+            : m ? 'Sign in on ' + m + ' — the password is filled in without being shown'
+                : 'Open ' + sites[0] + ' in the incognito (customer) window first';
   });
 }
+let pvIncog = true;
 async function pvRefreshHosts(){
   if(!document.querySelector('.pv-btn')){ clearInterval(pvTimer); pvTimer = null; return; }
   if(document.hidden) return;
   const r = await pvAsk({type: 'sites'});
-  pvHasExt = !!r; pvOpenHosts = (r && r.hosts) || [];
+  pvHasExt = !!r; pvOpenHosts = (r && r.hosts) || []; pvIncog = !r || r.incognito !== false;
   pvPaint();
 }
 async function pvSetup(ids){
@@ -14335,7 +14337,8 @@ async function pvSetup(ids){
 }
 async function pvSignIn(id, btn){
   const sites = pvSites[id] || [];
-  if(!pvMatch(sites)){ showToast('Open ' + (sites[0] || 'the website') + ' in the customer window first', true); return; }
+  if(!pvIncog){ showToast('Turn on "Allow in Incognito" for ProClick Secure Fill: chrome://extensions → Details', true); return; }
+  if(!pvMatch(sites)){ showToast('Open ' + (sites[0] || 'the website') + ' in the incognito (customer) window first', true); return; }
   btn.dataset.busy = '1'; btn.disabled = true; const label = btn.textContent; btn.textContent = 'Signing in…';
   let r;
   try{ r = await API.post(`/api/personal-info/${id}/signin`, {}); }
