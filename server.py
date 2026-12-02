@@ -7469,8 +7469,9 @@ def _pi_parse(text):
     if not lines:
         return None, None, 'empty'
     email_re = _re.compile(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}')
-    lab_pw = _re.compile(r'(?i)(?:^|[\s,;|])' + _PI_PASS_LABEL + r'\s*(?:[:=\-–>]|is)?\s*(\S+)')
-    lab_user = _re.compile(r'(?i)(?:^|[\s,;|])' + _PI_USER_LABEL + r'\s*(?:[:=\-–>]|is)?\s*(\S+)')
+    # a label is a word on its own — "Pass12!" is a password, not the label "pass"
+    lab_pw = _re.compile(r'(?i)(?:^|[\s,;|])' + _PI_PASS_LABEL + r'(?![A-Za-z0-9])\s*(?:[:=\-–>]+|\bis\b)?\s*(\S+)')
+    lab_user = _re.compile(r'(?i)(?:^|[\s,;|])' + _PI_USER_LABEL + r'(?![A-Za-z0-9])\s*(?:[:=\-–>]+|\bis\b)?\s*(\S+)')
     pws = []
     for l in lines:
         for m in lab_pw.finditer(' ' + l):
@@ -7478,6 +7479,11 @@ def _pi_parse(text):
             if v and not _re.fullmatch(r'(?i)' + _PI_PASS_LABEL, v):
                 pws.append(v)
     emails = email_re.findall(raw)
+    _not_pw = {'use', 'same', 'as', 'none', 'n/a', 'na', 'code', 'sent', 'text', 'from', 'email', 'via',
+               'reset', 'changed', 'unknown', 'forgot', 'no', 'not', 'is', 'the'}
+    if pws and all(p.lower().strip('.:') in _not_pw for p in pws):
+        return None, None, "the note's password part isn't a password"
+    pws = [p for p in pws if p.lower().strip('.:') not in _not_pw]
     if pws:
         if len(set(pws)) > 1:
             return None, None, 'more than one password in the note'
@@ -7496,19 +7502,45 @@ def _pi_parse(text):
                         user = v
                         break
         if not user:
+            for l in lines:
+                m = lab_pw.search(' ' + l)
+                if m:
+                    before = [t for t in (' ' + l)[:m.start() + 1].split() if not _re.match(r'^[\-–—=>:|/\\,;~.*]+$', t)]
+                    if len(before) == 1 and before[0] != pw:
+                        user = before[0].rstrip(',;:')
+                    break
+        if not user:
             return None, None, 'password found but no email/username'
         return user, pw, 'labelled'
-    # unlabelled: "email" then "password" on the next line, or both on one line
-    if len(lines) == 2 and ' ' not in lines[0] and ' ' not in lines[1]:
-        a, b = lines
-        if email_re.fullmatch(a) or _re.fullmatch(r'\+?[\d\-() ]{10,}', a):
-            if not email_re.fullmatch(b):
-                return a, b, 'two lines'
-    if len(lines) == 1:
-        parts = [p for p in _re.split(r'\s*(?:\s|/|\||,|;)\s*', lines[0]) if p]
-        if len(parts) == 2 and email_re.fullmatch(parts[0]) and not email_re.fullmatch(parts[1]):
-            return parts[0], parts[1], 'one line'
-    if len(lines) > 2:
+    # Unlabelled. Separators agents put between the parts ("-", "->", "//", "||",
+    # ":") are not parts; "phone: 845…"-style extras are set aside. What is left
+    # must be exactly two parts: login, then password.
+    sep = _re.compile(r'^[\-–—=>:|/\\,;~.*]+$')
+    toks = [t.strip(',;') for t in raw.split() if t.strip(',;') and not sep.match(t)]
+    if _re.search(r'(?i)\bcode\b', raw):
+        return None, None, 'signs in with a code (no password saved)'
+    if _re.search(r'(?i)\b(same|as)\b', raw) and _re.search(r'(?i)\b(pw|pass|password)\b', raw):
+        return None, None, 'password refers to another login'
+    kept, i = [], 0
+    while i < len(toks):
+        t = toks[i]
+        if t.endswith(':') and _re.fullmatch(r'[A-Za-z][A-Za-z ]*:', t) and i + 1 < len(toks):
+            i += 2              # "phone: 845…" — an extra detail, not the login
+            continue
+        kept.append(t)
+        i += 1
+    if len(kept) == 1:
+        return None, None, ('only an email/phone, no password' if (email_re.fullmatch(kept[0]) or
+                            _re.fullmatch(r'\+?[\d\-()]{7,}', kept[0])) else 'only one part (no login)')
+    if len(kept) == 2:
+        a, b = kept
+        if email_re.fullmatch(b):
+            return None, None, 'two emails, no password'
+        if _re.fullmatch(r'\+?[\d\-()]{10,}', b) and (email_re.fullmatch(a) or _re.fullmatch(r'\+?[\d\-()]{10,}', a)):
+            return None, None, 'second part looks like a phone number'
+        if len(a) >= 3:
+            return a, b, 'two parts'
+    if len(kept) > 2 and len(lines) > 2:
         return None, None, 'several lines without labels'
     return None, None, "can't tell which part is the password"
 
@@ -15943,7 +15975,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'secure-signin-2'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'secure-signin-3'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
