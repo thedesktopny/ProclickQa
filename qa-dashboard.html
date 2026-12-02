@@ -1308,7 +1308,10 @@ input[type="checkbox"]:focus-visible{ box-shadow:0 0 0 3px rgba(123,108,246,.2);
       <div class="user-role" id="sidebar-role">Admin</div>
     </div>
     <button id="theme-btn" onclick="toggleTheme()" style="margin-left:auto;background:none;border:none;color:var(--text3);cursor:pointer;font-size:16px;" title="Light / dark screen">☀️</button>
-    <button onclick="confirmSignOut()" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:16px;" title="Sign out">⏻</button>
+    <button onclick="confirmSignOut()" style="background:none;border:none;color:var(--text3);cursor:pointer;padding:2px;display:flex;align-items:center;" title="Sign out" aria-label="Sign out">
+      <!-- drawn, not the ⏻ character: some PCs' fonts don't have it and showed an empty box -->
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3v9"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg></button>
   </div>
 </aside>
 
