@@ -14353,6 +14353,8 @@ async function pvSignIn(id, btn){
   }
   delete btn.dataset.busy; btn.textContent = label; pvPaint();
 }
+const PV_EVENT = {reveal_blocked: 'tried to show the password', copy_blocked: 'tried to copy it',
+  context_blocked: 'right-click on it', leak_cleared: 'password moved to another box', select_blocked: 'tried to select it'};
 const PV_RESULT = {ok: ['Worked', 'var(--green)'], wrong_password: ['Site said wrong password', 'var(--yellow)'],
   needs_code: ['Site asked for a code', 'var(--yellow)'], captcha: ['Site showed a captcha', 'var(--yellow)'],
   locked: ['Account locked', 'var(--yellow)'], no_field: ["Couldn't find the login box", 'var(--red)'],
@@ -14364,13 +14366,17 @@ async function pvLoadLog(){
   const f = (r && r.fills) || [];
   if(!f.length){ box.innerHTML = ''; return; }
   box.innerHTML = `<div style="margin-top:14px;border-top:1px solid var(--border);padding-top:10px;">
-    <div style="font-size:12.5px;font-weight:650;margin-bottom:6px;">🔒 Secure sign-in log</div>
-    ${f.slice(0, 15).map(x => { const o = PV_RESULT[x.outcome] || [x.outcome ? x.outcome : 'In progress…', 'var(--text3)'];
+    <div style="font-size:12.5px;font-weight:650;margin-bottom:6px;">🔒 Saved-login log <span style="font-weight:400;color:var(--text3);">— sign-ins, Show presses and blocked attempts</span></div>
+    ${f.slice(0, 20).map(x => { const o = x.kind === 'show' ? ['👁 Pressed Show — password seen', 'var(--yellow)']
+        : x.kind === 'copy' ? ['📋 Copied the saved login', 'var(--yellow)']
+        : (PV_RESULT[x.outcome] || [x.outcome ? x.outcome : 'In progress…', 'var(--text3)']);
+      const blocked = (x.events || []).length ? ' · ⚠ blocked: ' + [...new Set(x.events.map(e => PV_EVENT[e] || e))].join(', ') : '';
       return `<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;padding:3px 0;">
         <span style="color:var(--text3);min-width:105px;">${x.at ? new Date(x.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) : ''}</span>
         <span style="min-width:110px;">${esc(x.agent || '')}</span><span style="min-width:110px;">${esc(x.site || '')}</span>
         <span style="color:${o[1]};font-weight:600;">${esc(o[0])}</span>
-        <span style="color:var(--text3);">${esc(x.reason || '')}${x.error_text ? ' — “' + esc(x.error_text.slice(0, 80)) + '”' : ''}</span></div>`; }).join('')}
+        <span style="color:var(--text3);">${esc(x.reason || '')}${x.error_text ? ' — “' + esc(x.error_text.slice(0, 80)) + '”' : ''}</span>
+        ${blocked ? `<span style="color:var(--red);font-weight:600;">${esc(blocked)}</span>` : ''}</div>`; }).join('')}
   </div>`;
 }
 

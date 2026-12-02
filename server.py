@@ -7638,11 +7638,36 @@ def personal_info_signin(info_id):
 @app.route('/api/customers/<int:account_id>/signin-log', methods=['GET'])
 @portal_or_manager
 def customer_signin_log(account_id):
-    """Every secure sign-in on this account — who, which website, and how it went."""
+    """Everything that touched this account's saved logins, newest first:
+    secure sign-ins (who, which website, how it went, any blocked reveal or
+    copy) AND every time someone pressed Show or copied a saved login."""
+    out, err = [], None
     try:
-        return jsonify(_vault_call('GET', '/api/cms/fills', params={'account_id': account_id}))
+        out = _vault_call('GET', '/api/cms/fills', params={'account_id': account_id}).get('fills', [])
+        for f in out:
+            f['kind'] = 'signin'
     except Exception as e:
-        return jsonify({'fills': [], 'error': str(e)[:160]})
+        err = str(e)[:160]
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute("""SELECT at, who, action, after_json FROM cms_audit
+                     WHERE table_name = 'AccountPersonalInfo'
+                       AND action IN ('view_personal_info', 'copy_personal_info')
+                       AND at >= NOW() - INTERVAL '90 days'
+                       AND (after_json::json ->> 'account_id') = %s
+                     ORDER BY at DESC LIMIT 50""", (str(account_id),))
+        for at, who, action, aj in c.fetchall():
+            try:
+                title = (json.loads(aj or '{}').get('title') or '')
+            except Exception:
+                title = ''
+            out.append({'kind': 'copy' if action == 'copy_personal_info' else 'show',
+                        'at': at.isoformat() + 'Z' if at else None, 'agent': who, 'site': title})
+        conn.close()
+    except Exception as e:
+        err = err or ('views: ' + str(e)[:120])
+    out.sort(key=lambda x: x.get('at') or '', reverse=True)
+    return jsonify({'fills': out[:60], 'error': err})
 
 
 def _pi_shape(text):
@@ -15975,7 +16000,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'secure-signin-4'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'secure-signin-5'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
