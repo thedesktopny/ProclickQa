@@ -7419,6 +7419,18 @@ _PI_SITES = {
     'tmobile': ['t-mobile.com'], 'att': ['att.com'], 'at&t': ['att.com'], 'mint mobile': ['mintmobile.com'],
     'netflix': ['netflix.com'], 'spotify': ['spotify.com'], 'uber': ['uber.com'], 'doordash': ['doordash.com'],
     'venmo': ['venmo.com'], 'cash app': ['cash.app'], 'facebook': ['facebook.com'], 'instagram': ['instagram.com'],
+    'ali': ['aliexpress.com', 'aliexpress.us'], 'alibaba': ['alibaba.com'], 'next': ['next.co.uk', 'next.us'],
+    'next uk': ['next.co.uk'], 'ikea': ['ikea.com'], 'asda': ['asda.com'], 'mango': ['mango.com'],
+    'mercari': ['mercari.com'], 'poshmark': ['poshmark.com'], 'ralph lauren': ['ralphlauren.com'],
+    'snapfish': ['snapfish.com'], 'usps': ['usps.com'], 'wise': ['wise.com'], 'capital one': ['capitalone.com'],
+    'capitalone': ['capitalone.com'], 'american express': ['americanexpress.com'], 'amex': ['americanexpress.com'],
+    'experian': ['experian.com'], 'con edison': ['coned.com'], 'coned': ['coned.com'], 'con ed': ['coned.com'],
+    'ez pass': ['e-zpassny.com'], 'ezpass': ['e-zpassny.com'], 'e-zpass': ['e-zpassny.com'],
+    'birkenstock': ['birkenstock.com'], 'jacadi': ['jacadi.us', 'jacadi.com'], 'lebara': ['lebara.co.uk', 'lebara.com'],
+    'london zoo': ['zsl.org'], 'reserved': ['reserved.com'], 'universal credit': ['service.gov.uk'],
+    'access hra': ['nyc.gov'], 'nycha': ['nycha.info'], 'tesco': ['tesco.com'], 'argos': ['argos.co.uk'],
+    'primark': ['primark.com'], 'marks and spencer': ['marksandspencer.com'], 'm&s': ['marksandspencer.com'],
+    'john lewis': ['johnlewis.com'], 'boots': ['boots.com'], 'sainsburys': ['sainsburys.co.uk'],
 }
 
 
@@ -7599,6 +7611,65 @@ def customer_signin_log(account_id):
         return jsonify(_vault_call('GET', '/api/cms/fills', params={'account_id': account_id}))
     except Exception as e:
         return jsonify({'fills': [], 'error': str(e)[:160]})
+
+
+def _pi_shape(text):
+    """The SHAPE of a saved-login note with every real value replaced, so the
+    common ways agents write logins can be seen without seeing any login:
+    'email: <email> pass: <word9>' / '<email> | <mixed>'. Labels are kept
+    (they are the shape); everything else becomes a placeholder."""
+    import re as _re
+    keep = _re.compile(r'(?i)^(?:' + _PI_PASS_LABEL + r'|' + _PI_USER_LABEL + r'|and|or|is|new|old|code|pin|security|question|answer|q|a)$')
+    out_lines = []
+    for line in (text or '').replace('\r', '\n').split('\n')[:6]:
+        line = line.strip()
+        if not line:
+            continue
+        toks = []
+        for tok in _re.split(r'(\s+|[:=|/,;]+)', line):
+            if not tok or tok.isspace():
+                if tok and toks and toks[-1] != ' ':
+                    toks.append(' ')
+                continue
+            if _re.fullmatch(r'[:=|/,;]+', tok):
+                toks.append(tok); continue
+            if _re.fullmatch(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}', tok):
+                toks.append('<email>'); continue
+            if keep.match(tok.rstrip('.:-')):
+                toks.append(tok.lower()); continue
+            if _re.fullmatch(r'\+?[\d\-()]{7,}', tok):
+                toks.append('<phone>'); continue
+            kinds = ('a' if _re.search(r'[A-Za-z]', tok) else '') + ('9' if _re.search(r'\d', tok) else '') + \
+                    ('!' if _re.search(r'[^A-Za-z0-9]', tok) else '')
+            toks.append('<' + (kinds or '?') + '>')
+        out_lines.append(''.join(toks).strip())
+    return ' ⏎ '.join(out_lines)[:160] or '(empty)'
+
+
+@app.route('/api/personal-info/parse-shapes', methods=['GET'])
+@portal_manager_only
+def personal_info_parse_shapes():
+    """The most common shapes among saved logins secure sign-in can NOT read yet —
+    placeholders only, never a value. ?n= how many newest to check (max 20000)."""
+    import cms_db, vault as _v
+    n = max(100, min(20000, int(request.args.get('n') or 5000)))
+    conn = cms_db._connect(); cu = conn.cursor()
+    cu.execute('SELECT TOP %d Description FROM AccountPersonalInfo ORDER BY Id DESC' % n)
+    rows = cu.fetchall(); conn.close()
+    shapes, unread = {}, 0
+    for (desc,) in rows:
+        try:
+            txt = _v.decrypt(desc or '')
+        except Exception:
+            continue
+        _u, pw, _how = _pi_parse(txt)
+        if pw:
+            continue
+        unread += 1
+        sh = _pi_shape(txt)
+        shapes[sh] = shapes.get(sh, 0) + 1
+    top = sorted(shapes.items(), key=lambda kv: -kv[1])[:60]
+    return jsonify({'checked': len(rows), 'not_read': unread, 'shapes': [{'n': c, 'shape': k} for k, c in top]})
 
 
 @app.route('/api/personal-info/parse-stats', methods=['GET'])
@@ -15872,7 +15943,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'secure-signin-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'secure-signin-2'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
