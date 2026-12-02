@@ -7385,6 +7385,254 @@ def personal_info_reveal(info_id):
                     'changed': info['changed'], 'logged_as': who.get('name')})
 
 
+# ── Secure sign-in: a saved login filled into the customer's website by the
+# "ProClick Secure Fill" extension, without the agent ever seeing it ──────────
+# The CMS reads the saved login (Personal Info), works out the email and the
+# password, and hands them straight to the vault (VAULT_URL, key VAULT_CMS_KEY)
+# server-to-server. The vault returns a one-time ticket (90 seconds, single
+# use) which goes back ONLY to the browser that pressed the button; the
+# extension there trades it for the login and fills it in the incognito tab
+# that has that website open — nowhere else. Every press is recorded like a
+# "Show", but marked as a secure sign-in (value not shown).
+
+# Personal Info titles -> the websites a login may be filled on. Titles are
+# typed by agents, so they are cleaned first ("New Amazon", "gmail 2").
+_PI_SITES = {
+    'amazon': ['amazon.com'], 'amazon uk': ['amazon.co.uk'], 'amazon ca': ['amazon.ca'],
+    'amazon canada': ['amazon.ca'], 'gmail': ['google.com'], 'google': ['google.com'],
+    'youtube': ['google.com'], 'outlook': ['live.com', 'microsoft.com', 'microsoftonline.com', 'outlook.com'],
+    'hotmail': ['live.com', 'microsoft.com', 'outlook.com'], 'microsoft': ['live.com', 'microsoft.com', 'microsoftonline.com'],
+    'yahoo': ['yahoo.com'], 'icloud': ['apple.com', 'icloud.com'], 'apple': ['apple.com'],
+    'walmart': ['walmart.com'], 'aliexpress': ['aliexpress.com', 'aliexpress.us'],
+    'ali express': ['aliexpress.com', 'aliexpress.us'], 'temu': ['temu.com'], 'target': ['target.com'],
+    'shein': ['shein.com'], 'ebay': ['ebay.com'], 'h&m': ['hm.com'], 'hm': ['hm.com'],
+    'us mobile': ['usmobile.com'], 'usmobile': ['usmobile.com'], 'uniqlo': ['uniqlo.com'],
+    'zappos': ['zappos.com'], 'costco': ['costco.com'], 'home depot': ['homedepot.com'],
+    'homedepot': ['homedepot.com'], 'wayfair': ['wayfair.com'], 'zara': ['zara.com'],
+    'paypal': ['paypal.com'], 'chase': ['chase.com'], 'bestbuy': ['bestbuy.com'],
+    'best buy': ['bestbuy.com'], 'lowes': ['lowes.com'], "lowe's": ['lowes.com'],
+    'kohls': ['kohls.com'], "kohl's": ['kohls.com'], 'macys': ['macys.com'], "macy's": ['macys.com'],
+    'nike': ['nike.com'], 'adidas': ['adidas.com'], 'old navy': ['oldnavy.com'], 'gap': ['gap.com'],
+    'etsy': ['etsy.com'], 'instacart': ['instacart.com'], 'chewy': ['chewy.com'],
+    'bjs': ['bjs.com'], "bj's": ['bjs.com'], 'sams club': ['samsclub.com'], "sam's club": ['samsclub.com'],
+    'staples': ['staples.com'], 'verizon': ['verizon.com'], 't-mobile': ['t-mobile.com'],
+    'tmobile': ['t-mobile.com'], 'att': ['att.com'], 'at&t': ['att.com'], 'mint mobile': ['mintmobile.com'],
+    'netflix': ['netflix.com'], 'spotify': ['spotify.com'], 'uber': ['uber.com'], 'doordash': ['doordash.com'],
+    'venmo': ['venmo.com'], 'cash app': ['cash.app'], 'facebook': ['facebook.com'], 'instagram': ['instagram.com'],
+}
+
+
+def _pi_sites(title):
+    import re as _re
+    t = (title or '').lower().strip()
+    t = _re.sub(r'\b(new|old|login|account|acct|the|my|2nd|second)\b', ' ', t)
+    t = _re.sub(r'[\d#]+', ' ', t)
+    t = _re.sub(r'\s+', ' ', t).strip(' -:.,/')
+    if t in _PI_SITES:
+        return _PI_SITES[t]
+    # a website typed as the title: "walmart.com", "www.target.com"
+    m = _re.search(r'([a-z0-9-]+\.)+(com|net|org|co\.uk|us|ca|app)\b', (title or '').lower())
+    if m:
+        host = m.group(0)
+        parts = host.split('.')
+        return ['.'.join(parts[-3:]) if host.endswith('.co.uk') else '.'.join(parts[-2:])]
+    for k, v in _PI_SITES.items():
+        if len(k) >= 4 and _re.search(r'\b' + _re.escape(k) + r'\b', t):
+            return v
+    return []
+
+
+_PI_PASS_LABEL = r'(?:pass\s*word|passwd|password|pass|pwd|pw|pword|passcode|p/w)'
+_PI_USER_LABEL = r'(?:e-?mail(?:\s*address)?|user\s*name|username|user|login|log\s*in|id|account|phone|number|mobile)'
+
+
+def _pi_parse(text):
+    """The email/username and password in a Personal Info note, or the reason it
+    can't be told apart. Notes are free text typed by agents, so only clear
+    shapes are accepted — guessing wrong would type the wrong thing into a
+    customer's account. Returns (user, password, how) or (None, None, reason)."""
+    import re as _re
+    raw = (text or '').replace('\r', '\n')
+    lines = [l.strip() for l in raw.split('\n') if l.strip()]
+    if not lines:
+        return None, None, 'empty'
+    email_re = _re.compile(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}')
+    lab_pw = _re.compile(r'(?i)(?:^|[\s,;|])' + _PI_PASS_LABEL + r'\s*(?:[:=\-–>]|is)?\s*(\S+)')
+    lab_user = _re.compile(r'(?i)(?:^|[\s,;|])' + _PI_USER_LABEL + r'\s*(?:[:=\-–>]|is)?\s*(\S+)')
+    pws = []
+    for l in lines:
+        for m in lab_pw.finditer(' ' + l):
+            v = m.group(1).strip().rstrip(',;')
+            if v and not _re.fullmatch(r'(?i)' + _PI_PASS_LABEL, v):
+                pws.append(v)
+    emails = email_re.findall(raw)
+    if pws:
+        if len(set(pws)) > 1:
+            return None, None, 'more than one password in the note'
+        pw = pws[0]
+        user = None
+        if len(set(e.lower() for e in emails)) == 1:
+            user = emails[0]
+        elif len(set(e.lower() for e in emails)) > 1:
+            return None, None, 'more than one email in the note'
+        else:
+            for l in lines:
+                m = lab_user.search(' ' + l)
+                if m and not lab_pw.search(' ' + l[:m.start()]):
+                    v = m.group(1).strip().rstrip(',;')
+                    if v and v != pw:
+                        user = v
+                        break
+        if not user:
+            return None, None, 'password found but no email/username'
+        return user, pw, 'labelled'
+    # unlabelled: "email" then "password" on the next line, or both on one line
+    if len(lines) == 2 and ' ' not in lines[0] and ' ' not in lines[1]:
+        a, b = lines
+        if email_re.fullmatch(a) or _re.fullmatch(r'\+?[\d\-() ]{10,}', a):
+            if not email_re.fullmatch(b):
+                return a, b, 'two lines'
+    if len(lines) == 1:
+        parts = [p for p in _re.split(r'\s*(?:\s|/|\||,|;)\s*', lines[0]) if p]
+        if len(parts) == 2 and email_re.fullmatch(parts[0]) and not email_re.fullmatch(parts[1]):
+            return parts[0], parts[1], 'one line'
+    if len(lines) > 2:
+        return None, None, 'several lines without labels'
+    return None, None, "can't tell which part is the password"
+
+
+def _vault_cfg():
+    return (os.getenv('VAULT_URL') or '').rstrip('/'), os.getenv('VAULT_CMS_KEY') or ''
+
+
+def _vault_call(method, path, body=None, params=None):
+    import requests as _rq
+    url, key = _vault_cfg()
+    if not url or not key:
+        raise RuntimeError('Secure sign-in is not set up yet (VAULT_URL / VAULT_CMS_KEY).')
+    r = _rq.request(method, url + path, json=body, params=params, timeout=12,
+                    headers={'X-CMS-Key': key})
+    try:
+        j = r.json()
+    except Exception:
+        j = {}
+    if r.status_code >= 400:
+        raise RuntimeError(j.get('error') or ('Vault said %s' % r.status_code))
+    return j
+
+
+@app.route('/api/personal-info/sites', methods=['POST'])
+@portal_or_manager
+def personal_info_sites():
+    """Which website each saved login belongs to — so the page can switch on
+    "Sign in" only when that website is open in the agent's browser."""
+    import cms_db
+    ids = [int(x) for x in (request.json or {}).get('ids', [])[:300] if str(x).isdigit()]
+    out = {}
+    if ids:
+        conn = cms_db._connect(); cu = conn.cursor()
+        try:
+            cu.execute('SELECT Id, Title FROM AccountPersonalInfo WHERE Id IN (%s)' % ','.join(str(i) for i in ids))
+            for i, t in cu.fetchall():
+                out[str(int(i))] = _pi_sites(t)
+        finally:
+            conn.close()
+    return jsonify({'sites': out, 'enabled': all(_vault_cfg())})
+
+
+@app.route('/api/personal-info/<int:info_id>/signin', methods=['POST'])
+@portal_or_manager
+def personal_info_signin(info_id):
+    """Secure sign-in with a saved login. Recorded first (like Show, marked
+    secure); the login never comes back to this page — only a one-time ticket
+    for this browser's Secure Fill extension."""
+    import cms_db, cms_write, json
+    who = _who()
+    try:
+        info = cms_db.personal_info(info_id)
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    sites = _pi_sites(info['title'])
+    if not sites:
+        return jsonify({'error': "Don't know which website \"%s\" is — sign in by hand for now." % info['title'][:40]}), 400
+    user, pw, how = _pi_parse(info['value'])
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute("""INSERT INTO cms_audit
+                     (who, employee_id, action, table_name, row_id, before_json, after_json, committed)
+                     VALUES (%s, %s, 'secure_signin_personal_info', 'AccountPersonalInfo', %s, NULL, %s, TRUE)""",
+                  (who.get('name'), who.get('employee_id'), info_id,
+                   json.dumps({'account_id': info['account_id'], 'title': info['title'], 'sites': sites,
+                               'parsed': bool(pw), 'how': how,
+                               'ip': request.headers.get('X-Forwarded-For', request.remote_addr)})))
+        conn.commit(); conn.close()
+    except Exception as e:
+        return jsonify({'error': 'Could not record the sign-in, so it was not started. ' + str(e)[:120]}), 500
+    if not pw:
+        return jsonify({'error': "Couldn't tell the email and password apart in this saved login (%s). "
+                                 "Sign in by hand for now." % how, 'unreadable': True}), 422
+    try:
+        verdict = check_credential_view(info['account_id'], info['title'], who)
+        if isinstance(verdict, dict) and verdict.get('blocked'):
+            return jsonify({'error': verdict['message'], 'blocked': True}), 403
+    except Exception as e:
+        print('[secure-signin] security check failed: ' + str(e)[:160])
+    try:
+        cms_write.record_personal_info_view(info_id, who.get('employee_id'), 'Secure sign-in (password not shown)')
+    except Exception as e:
+        print('[secure-signin] CMS view record failed: ' + str(e)[:160])
+    try:
+        r = _vault_call('POST', '/api/cms/handoff', {
+            'agent': who.get('name'), 'employee_id': who.get('employee_id'),
+            'account_id': info['account_id'], 'title': info['title'], 'sites': sites,
+            'username': user, 'password': pw, 'ref': 'pi:%d' % info_id})
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 502
+    return jsonify({'ticket': r.get('ticket'), 'sites': sites, 'expires_in': r.get('expires_in', 90)})
+
+
+@app.route('/api/customers/<int:account_id>/signin-log', methods=['GET'])
+@portal_or_manager
+def customer_signin_log(account_id):
+    """Every secure sign-in on this account — who, which website, and how it went."""
+    try:
+        return jsonify(_vault_call('GET', '/api/cms/fills', params={'account_id': account_id}))
+    except Exception as e:
+        return jsonify({'fills': [], 'error': str(e)[:160]})
+
+
+@app.route('/api/personal-info/parse-stats', methods=['GET'])
+@portal_manager_only
+def personal_info_parse_stats():
+    """How many saved logins secure sign-in could read — counts only, never a value.
+    ?n= how many of the newest to check (default 2000, max 20000)."""
+    import cms_db, vault as _v
+    n = max(100, min(20000, int(request.args.get('n') or 2000)))
+    conn = cms_db._connect(); cu = conn.cursor()
+    cu.execute('SELECT TOP %d Title, Description FROM AccountPersonalInfo ORDER BY Id DESC' % n)
+    rows = cu.fetchall(); conn.close()
+    by_how, by_title, no_site = {}, {}, {}
+    for title, desc in rows:
+        sites = _pi_sites(title)
+        try:
+            _u, pw, how = _pi_parse(_v.decrypt(desc or ''))
+        except Exception:
+            pw, how = None, 'could not decrypt'
+        key = how if pw else 'NOT READ: ' + how
+        by_how[key] = by_how.get(key, 0) + 1
+        t = (title or '').strip().lower()[:30]
+        e = by_title.setdefault(t, {'total': 0, 'read': 0, 'site': ', '.join(sites) or '—'})
+        e['total'] += 1
+        e['read'] += 1 if pw else 0
+        if not sites:
+            no_site[t] = no_site.get(t, 0) + 1
+    top = sorted(by_title.items(), key=lambda kv: -kv[1]['total'])[:40]
+    return jsonify({'checked': len(rows), 'read': sum(v for k, v in by_how.items() if not k.startswith('NOT')),
+                    'by_result': dict(sorted(by_how.items(), key=lambda kv: -kv[1])),
+                    'by_title': [{'title': k, **v} for k, v in top],
+                    'unknown_website_titles': dict(sorted(no_site.items(), key=lambda kv: -kv[1])[:30])})
+
+
 @app.route('/api/customers/<int:account_id>/personal-info', methods=['POST'])
 @portal_or_manager
 def personal_info_add(account_id):
@@ -15624,7 +15872,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'sms-shortcode-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'secure-signin-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

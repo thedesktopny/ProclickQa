@@ -14217,6 +14217,7 @@ function cuTab(which){
   }
   else {
     const pf = r.profiles || [];
+    setTimeout(() => pvSetup(pf.map(p => p.id)), 0);
     body.innerHTML = `
       <div class="card" style="padding:16px 18px;margin-bottom:14px;">
         <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
@@ -14227,10 +14228,12 @@ function cuTab(which){
         <div id="pi-add"></div>
         ${pf.length ? pf.map(p=>`<div class="payrow" style="cursor:default">
             <div class="nm">${esc(p.title)}<div class="mt">added ${cuDate(p.added)}${p.by?' by '+esc(p.by):''}${p.changed?' · changed '+cuDate(p.changed):''}</div></div>
+            <button class="cn-chip pv-btn" data-pi="${p.id}" style="display:none;font-size:11px;" onclick="pvSignIn(${p.id}, this)">🔒 Sign in</button>
             <button class="cn-chip" onclick="piOpen(${p.id})">Show</button>
           </div>
           <div id="pi-${p.id}" style="display:none;padding:8px 0 12px;"></div>`).join('')
           : '<div class="payhint" style="margin-top:10px;">Nothing saved for this account yet.</div>'}
+        <div id="pv-log"></div>
       </div>
       <div class="paygrid" style="margin-top:0;">
       <div class="card" style="padding:16px 18px;">
@@ -14256,6 +14259,98 @@ function cuTab(which){
   }
 }
 
+
+/* ── Secure sign-in (ProClick Secure Fill extension) ─────────────────────
+   "🔒 Sign in" next to a saved login fills it into the customer's website in
+   the agent's incognito window — the agent never sees the password. The
+   button only shows when the extension is installed, and only switches on
+   when that website is open. The login goes CMS → vault → extension; this
+   page only ever gets a one-time ticket. */
+let pvSites = {}, pvOpenHosts = [], pvHasExt = false, pvTimer = null, pvReqN = 0;
+const pvPending = {};
+window.addEventListener('message', e => {
+  if(e.source !== window || !e.data || !e.data.pvRes) return;
+  const cb = pvPending[e.data.id]; if(cb){ delete pvPending[e.data.id]; cb(e.data); }
+});
+function pvAsk(msg, ms){
+  return new Promise(res => {
+    const id = 'pv' + (++pvReqN);
+    pvPending[id] = res;
+    window.postMessage(Object.assign({pvReq: true, id}, msg), location.origin);
+    setTimeout(() => { if(pvPending[id]){ delete pvPending[id]; res(null); } }, ms || 1500);
+  });
+}
+function pvMatch(sites){
+  return (sites || []).find(site => pvOpenHosts.some(h => h === site || h.endsWith('.' + site)));
+}
+function pvPaint(){
+  document.querySelectorAll('.pv-btn').forEach(b => {
+    const sites = pvSites[b.dataset.pi] || [];
+    if(!pvHasExt || !sites.length){ b.style.display = 'none'; return; }
+    b.style.display = '';
+    const m = pvMatch(sites);
+    if(b.dataset.busy) return;
+    b.disabled = !m;
+    b.style.opacity = m ? '1' : '.45';
+    b.title = m ? 'Sign in on ' + m + ' — the password is filled in without being shown'
+                : 'Open ' + sites[0] + ' in the customer window first';
+  });
+}
+async function pvRefreshHosts(){
+  if(!document.querySelector('.pv-btn')){ clearInterval(pvTimer); pvTimer = null; return; }
+  if(document.hidden) return;
+  const r = await pvAsk({type: 'sites'});
+  pvHasExt = !!r; pvOpenHosts = (r && r.hosts) || [];
+  pvPaint();
+}
+async function pvSetup(ids){
+  if(!ids.length) return;
+  try{
+    const r = await API.post('/api/personal-info/sites', {ids});
+    if(!r.enabled) return;            // vault not set up yet: no buttons at all
+    pvSites = r.sites || {};
+  }catch(e){ return; }
+  await pvRefreshHosts();
+  clearInterval(pvTimer); pvTimer = setInterval(pvRefreshHosts, 3000);
+  pvLoadLog();
+}
+async function pvSignIn(id, btn){
+  const sites = pvSites[id] || [];
+  if(!pvMatch(sites)){ showToast('Open ' + (sites[0] || 'the website') + ' in the customer window first', true); return; }
+  btn.dataset.busy = '1'; btn.disabled = true; const label = btn.textContent; btn.textContent = 'Signing in…';
+  let r;
+  try{ r = await API.post(`/api/personal-info/${id}/signin`, {}); }
+  catch(e){ r = {error: e.message}; }
+  if(r.error){ showToast(r.error, true); }
+  else{
+    const x = await pvAsk({type: 'claim', ticket: r.ticket, sites: r.sites}, 8000);
+    if(!x) showToast('The Secure Fill extension did not answer. Is it installed and allowed in Incognito?', true);
+    else if(x.error) showToast(x.error, true);
+    else showToast('Signing in on ' + x.host + ' — the result shows in the sign-in log below.');
+    setTimeout(pvLoadLog, 9000); setTimeout(pvLoadLog, 20000);
+  }
+  delete btn.dataset.busy; btn.textContent = label; pvPaint();
+}
+const PV_RESULT = {ok: ['Worked', 'var(--green)'], wrong_password: ['Site said wrong password', 'var(--yellow)'],
+  needs_code: ['Site asked for a code', 'var(--yellow)'], captcha: ['Site showed a captcha', 'var(--yellow)'],
+  locked: ['Account locked', 'var(--yellow)'], no_field: ["Couldn't find the login box", 'var(--red)'],
+  value_rejected: ["Site didn't take the filled text", 'var(--red)'], unknown: ['Unclear — still on the login page', 'var(--red)'],
+  blocked_domain: ['Refused: wrong website', 'var(--red)'], aborted: ['Stopped (tab closed)', 'var(--text3)']};
+async function pvLoadLog(){
+  const box = document.getElementById('pv-log'); if(!box || !cuData || !cuData.account) return;
+  let r; try{ r = await API.get(`/api/customers/${cuData.account.id}/signin-log`); }catch(e){ return; }
+  const f = (r && r.fills) || [];
+  if(!f.length){ box.innerHTML = ''; return; }
+  box.innerHTML = `<div style="margin-top:14px;border-top:1px solid var(--border);padding-top:10px;">
+    <div style="font-size:12.5px;font-weight:650;margin-bottom:6px;">🔒 Secure sign-in log</div>
+    ${f.slice(0, 15).map(x => { const o = PV_RESULT[x.outcome] || [x.outcome ? x.outcome : 'In progress…', 'var(--text3)'];
+      return `<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;padding:3px 0;">
+        <span style="color:var(--text3);min-width:105px;">${x.at ? new Date(x.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) : ''}</span>
+        <span style="min-width:110px;">${esc(x.agent || '')}</span><span style="min-width:110px;">${esc(x.site || '')}</span>
+        <span style="color:${o[1]};font-weight:600;">${esc(o[0])}</span>
+        <span style="color:var(--text3);">${esc(x.reason || '')}${x.error_text ? ' — “' + esc(x.error_text.slice(0, 80)) + '”' : ''}</span></div>`; }).join('')}
+  </div>`;
+}
 
 /* Opening a customer's stored login is recorded before the value is shown —
    who looked, at which account, and when. An owner should be able to review
