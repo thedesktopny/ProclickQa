@@ -7436,7 +7436,9 @@ _PI_SITES = {
 
 def _pi_sites(title):
     import re as _re
-    t = (title or '').lower().strip()
+    # an email in the title ("ETSY (jo@gmail.com log in)") is the account, not the website
+    title = _re.sub(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}', ' ', title or '')
+    t = title.lower().strip()
     t = _re.sub(r'\b(new|old|login|account|acct|the|my|2nd|second)\b', ' ', t)
     t = _re.sub(r'[\d#]+', ' ', t)
     t = _re.sub(r'\s+', ' ', t).strip(' -:.,/')
@@ -16000,7 +16002,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'secure-signin-6'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'pi-email-title-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

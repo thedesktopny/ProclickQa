@@ -14252,6 +14252,8 @@ function cuTab(which){
             <div class="nm">${esc(p.title)}<div class="mt">added ${cuDate(p.added)}${p.by?' by '+esc(p.by):''}${p.changed?' · changed '+cuDate(p.changed):''}</div></div>
             <button class="cn-chip pv-btn" data-pi="${p.id}" style="display:none;font-size:11px;" onclick="pvSignIn(${p.id}, this)">🔒 Sign in</button>
             <button class="cn-chip" onclick="piOpen(${p.id})">Show</button>
+            ${portalIsManager ? `<button class="cn-chip" style="color:var(--red);" data-title="${esc(p.title)}"
+               title="Delete this saved login (managers and admins)" onclick="piDelete(${p.id}, this)">Delete</button>` : ''}
           </div>
           <div id="pi-${p.id}" style="display:none;padding:8px 0 12px;"></div>`).join('')
           : '<div class="payhint" style="margin-top:10px;">Nothing saved for this account yet.</div>'}
@@ -14362,6 +14364,7 @@ const PV_RESULT = {ok: ['Worked', 'var(--green)'], wrong_password: ['Site said w
   needs_code: ['Site asked for a code', 'var(--yellow)'], captcha: ['Site showed a captcha', 'var(--yellow)'],
   locked: ['Account locked', 'var(--yellow)'], no_field: ["Couldn't find the login box", 'var(--red)'],
   value_rejected: ["Site didn't take the filled text", 'var(--red)'], unknown: ['Unclear — still on the login page', 'var(--red)'],
+  already_signed_in: ['Already signed in', 'var(--green)'],
   blocked_domain: ['Refused: wrong website', 'var(--red)'], aborted: ['Stopped (tab closed)', 'var(--text3)']};
 async function pvLoadLog(){
   const box = document.getElementById('pv-log'); if(!box || !cuData || !cuData.account) return;
@@ -14501,9 +14504,11 @@ async function piSave(id){
     await cuOpen(cuData.account.id); cuTab('other');
   }catch(e){ err.textContent = e.message; }
 }
-async function piDelete(id){
+async function piDelete(id, btn){
+  // from the row (no need to open the login first) or from the opened login
   const box = document.getElementById('pi-' + id);
-  if(!confirm('Delete "' + (box.dataset.title || 'this') + '" from this account? This cannot be undone.')) return;
+  const title = (btn && btn.dataset.title) || (box && box.dataset.title) || 'this saved login';
+  if(!confirm('Delete "' + title + '" from this account? This cannot be undone.')) return;
   try{
     const r = await API.del('/api/personal-info/' + id);
     if(r.ok === false || r.error){ showToast(r.error || 'Not deleted', true); return; }
