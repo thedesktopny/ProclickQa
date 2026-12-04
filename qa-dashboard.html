@@ -14250,7 +14250,7 @@ function cuTab(which){
         <div id="pi-add"></div>
         ${pf.length ? pf.map(p=>`<div class="payrow" style="cursor:default">
             <div class="nm">${esc(p.title)}<div class="mt">added ${cuDate(p.added)}${p.by?' by '+esc(p.by):''}${p.changed?' · changed '+cuDate(p.changed):''}</div></div>
-            <button class="cn-chip pv-btn" data-pi="${p.id}" style="display:none;font-size:11px;" onclick="pvSignIn(${p.id}, this)">🔒 Sign in</button>
+            <button class="cn-chip pv-btn" data-pi="${p.id}" data-title="${esc(p.title)}" style="display:none;font-size:11px;" onclick="pvSignIn(${p.id}, this)">🔒 Sign in</button>
             <button class="cn-chip" onclick="piOpen(${p.id})">Show</button>
             ${portalIsManager ? `<button class="cn-chip" style="color:var(--red);" data-title="${esc(p.title)}"
                title="Delete this saved login (managers and admins)" onclick="piDelete(${p.id}, this)">Delete</button>` : ''}
@@ -14310,8 +14310,18 @@ function pvMatch(sites){
 function pvPaint(){
   document.querySelectorAll('.pv-btn').forEach(b => {
     const sites = pvSites[b.dataset.pi] || [];
-    if(!pvHasExt || !sites.length){ b.style.display = 'none'; return; }
+    if(!pvHasExt){ b.style.display = 'none'; return; }
     b.style.display = '';
+    if(!sites.length){
+      // the CMS doesn't know this title's website yet ("B&H"): managers can set it once
+      if(b.dataset.busy) return;
+      b.textContent = portalIsManager ? '🔒 Set website' : '🔒 Sign in';
+      b.disabled = !portalIsManager; b.style.opacity = portalIsManager ? '1' : '.45';
+      b.title = portalIsManager ? 'Tell the CMS which website "' + (b.dataset.title || '') + '" is — then Sign in works for every login with this name'
+                                : 'The website for "' + (b.dataset.title || '') + '" is not known yet — ask a manager to press "Set website"';
+      return;
+    }
+    if(b.textContent !== '🔒 Sign in' && !b.dataset.busy) b.textContent = '🔒 Sign in';
     const m = pvMatch(sites);
     if(b.dataset.busy) return;
     b.disabled = !m;
@@ -14329,6 +14339,19 @@ async function pvRefreshHosts(){
   pvHasExt = !!r; pvOpenHosts = (r && r.hosts) || []; pvIncog = !r || r.incognito !== false;
   pvPaint();
 }
+async function pvSetSite(btn){
+  const title = btn.dataset.title || '';
+  const site = prompt('Which website is "' + title + '"?\nType it like bhphotovideo.com');
+  if(!site) return;
+  try{
+    const r = await API.post('/api/personal-info/site-name', {title, site});
+    if(r.error){ alert(r.error); return; }
+    // every row with the same name switches on
+    const ids = [...document.querySelectorAll('.pv-btn')].map(b => +b.dataset.pi);
+    const s = await API.post('/api/personal-info/sites', {ids});
+    pvSites = s.sites || pvSites; pvPaint();
+  }catch(e){ alert('Could not save: ' + (e.message || e)); }
+}
 async function pvSetup(ids){
   if(!ids.length) return;
   try{
@@ -14342,6 +14365,7 @@ async function pvSetup(ids){
 }
 async function pvSignIn(id, btn){
   const sites = pvSites[id] || [];
+  if(!sites.length){ if(portalIsManager) return pvSetSite(btn); return; }
   if(!pvIncog){ showToast('Turn on "Allow in Incognito" for ProClick Secure Fill: chrome://extensions → Details', true); return; }
   if(!pvMatch(sites)){ showToast('Open ' + (sites[0] || 'the website') + ' in the incognito (customer) window first', true); return; }
   btn.dataset.busy = '1'; btn.disabled = true; const label = btn.textContent; btn.textContent = 'Signing in…';

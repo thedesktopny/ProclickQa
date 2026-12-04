@@ -960,6 +960,15 @@ def init_db():
     ''')
 
     c.execute('''
+        CREATE TABLE IF NOT EXISTS pi_site_names (
+            name TEXT PRIMARY KEY,
+            site TEXT NOT NULL,
+            set_by TEXT,
+            set_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
+    c.execute('''
         CREATE TABLE IF NOT EXISTS clocker_events (
             id SERIAL PRIMARY KEY,
             employee_name TEXT NOT NULL,
@@ -7413,6 +7422,22 @@ _PI_SITES = {
     'best buy': ['bestbuy.com'], 'lowes': ['lowes.com'], "lowe's": ['lowes.com'],
     'kohls': ['kohls.com'], "kohl's": ['kohls.com'], 'macys': ['macys.com'], "macy's": ['macys.com'],
     'nike': ['nike.com'], 'adidas': ['adidas.com'], 'old navy': ['oldnavy.com'], 'gap': ['gap.com'],
+    'b&h': ['bhphotovideo.com'], 'b&h photo': ['bhphotovideo.com'], 'bh photo': ['bhphotovideo.com'], 'bhphoto': ['bhphotovideo.com'],
+    'nordstrom': ['nordstrom.com'], 'sephora': ['sephora.com'], 'ulta': ['ulta.com'], 'cvs': ['cvs.com'], 'walgreens': ['walgreens.com'],
+    'optimum': ['optimum.net'], 'spectrum': ['spectrum.net'], 'pseg': ['pseg.com'], 'orange & rockland': ['oru.com'], 'o&r': ['oru.com'],
+    'lyft': ['lyft.com'], 'grubhub': ['grubhub.com'], 'office depot': ['officedepot.com'], 'newegg': ['newegg.com'], 'adorama': ['adorama.com'],
+    'kroger': ['kroger.com'], 'shoprite': ['shoprite.com'], 'stop & shop': ['stopandshop.com'], 'dollar general': ['dollargeneral.com'],
+    'old navy': ['oldnavy.gap.com', 'oldnavy.com'], 'overstock': ['overstock.com', 'bedbathandbeyond.com'], 'michaels': ['michaels.com'], 'joann': ['joann.com'],
+    'hobby lobby': ['hobbylobby.com'], 'petco': ['petco.com'], 'petsmart': ['petsmart.com'], 'bed bath & beyond': ['bedbathandbeyond.com'],
+    'shopify': ['shopify.com'], 'zelle': ['zellepay.com'], 'bank of america': ['bankofamerica.com'], 'boa': ['bankofamerica.com'],
+    'discover': ['discover.com'], 'citi': ['citi.com'], 'citibank': ['citi.com'], 'wells fargo': ['wellsfargo.com'],
+    'ups': ['ups.com'], 'fedex': ['fedex.com'], 'dhl': ['dhl.com'], 'hulu': ['hulu.com'], 'disney+': ['disneyplus.com'], 'disney plus': ['disneyplus.com'],
+    'audible': ['audible.com', 'amazon.com'], 'kindle': ['amazon.com'], 'whatsapp': ['whatsapp.com'], 'zoom': ['zoom.us'], 'dropbox': ['dropbox.com'],
+    'expedia': ['expedia.com'], 'airbnb': ['airbnb.com'], 'delta': ['delta.com'], 'united': ['united.com'], 'united airlines': ['united.com'],
+    'jetblue': ['jetblue.com'], 'american airlines': ['aa.com'], 'marriott': ['marriott.com'], 'hilton': ['hilton.com'], 'turbotax': ['intuit.com'],
+    'irs': ['irs.gov', 'id.me'], 'social security': ['ssa.gov', 'login.gov', 'id.me'], 'ssa': ['ssa.gov', 'login.gov', 'id.me'], 'medicare': ['medicare.gov'],
+    'nj transit': ['njtransit.com'], 'mta': ['mta.info'], 'national grid': ['nationalgridus.com'], 'geico': ['geico.com'],
+    'progressive': ['progressive.com'], 'state farm': ['statefarm.com'], 'allstate': ['allstate.com'],
     'etsy': ['etsy.com'], 'instacart': ['instacart.com'], 'chewy': ['chewy.com'],
     'bjs': ['bjs.com'], "bj's": ['bjs.com'], 'sams club': ['samsclub.com'], "sam's club": ['samsclub.com'],
     'staples': ['staples.com'], 'verizon': ['verizon.com'], 't-mobile': ['t-mobile.com'],
@@ -7434,8 +7459,37 @@ _PI_SITES = {
 }
 
 
+_PI_LEARNED = {'at': 0, 'map': {}}
+
+def _pi_learned():
+    """Websites managers set for titles the built-in list doesn't know (cached 60 s)."""
+    if time.time() - _PI_LEARNED['at'] > 60:
+        try:
+            conn = get_db(); c = conn.cursor()
+            c.execute('SELECT name, site FROM pi_site_names')
+            _PI_LEARNED['map'] = {n: [x for x in (st or '').split(',') if x] for n, st in c.fetchall()}
+            conn.close()
+        except Exception:
+            pass
+        _PI_LEARNED['at'] = time.time()
+    return _PI_LEARNED['map']
+
+
+def _pi_name(title):
+    """The title cleaned the same way for matching: 'ETSY (jo@gmail.com) login 2' -> 'etsy'."""
+    import re as _re
+    t = _re.sub(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}', ' ', title or '').lower()
+    t = _re.sub(r'\([^)]*\)', ' ', t)
+    t = _re.sub(r'\b(new|old|login|log in|account|acct|the|my|2nd|second)\b', ' ', t)
+    t = _re.sub(r'[\d#]+', ' ', t)
+    return _re.sub(r'\s+', ' ', t).strip(' -:.,/')
+
+
 def _pi_sites(title):
     import re as _re
+    learned = _pi_learned().get(_pi_name(title))
+    if learned:
+        return learned
     # an email in the title ("ETSY (jo@gmail.com log in)") is the account, not the website
     title = _re.sub(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}', ' ', title or '')
     t = title.lower().strip()
@@ -7584,6 +7638,32 @@ def personal_info_sites():
         finally:
             conn.close()
     return jsonify({'sites': out, 'enabled': all(_vault_cfg())})
+
+
+@app.route('/api/personal-info/site-name', methods=['POST'])
+@portal_manager_only
+def personal_info_site_name():
+    """A manager tells the CMS which website a saved-login title is ("B&H" ->
+    bhphotovideo.com). Applies to every saved login with that title."""
+    import re as _re
+    d = request.json or {}
+    name = _pi_name(d.get('title', ''))
+    site = (d.get('site') or '').strip().lower()
+    site = _re.sub(r'^https?://', '', site).split('/')[0]
+    if site.startswith('www.'):
+        site = site[4:]
+    if not name:
+        return jsonify({'error': 'That title has no name in it'}), 400
+    if not _re.fullmatch(r'([a-z0-9-]+\.)+[a-z]{2,}', site):
+        return jsonify({'error': 'Type the website like bhphotovideo.com'}), 400
+    who = _who()
+    conn = get_db(); c = conn.cursor()
+    c.execute('''INSERT INTO pi_site_names (name, site, set_by) VALUES (%s, %s, %s)
+                 ON CONFLICT (name) DO UPDATE SET site = EXCLUDED.site, set_by = EXCLUDED.set_by, set_at = CURRENT_TIMESTAMP''',
+              (name, site, str((who or {}).get('name') or (who or {}).get('user') or '')[:80]))
+    conn.commit(); conn.close()
+    _PI_LEARNED['at'] = 0
+    return jsonify({'ok': True, 'name': name, 'site': site})
 
 
 @app.route('/api/personal-info/<int:info_id>/signin', methods=['POST'])
@@ -16002,7 +16082,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'pi-email-title-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'pi-sites-2'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
