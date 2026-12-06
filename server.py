@@ -7724,8 +7724,10 @@ def customer_signin_log(account_id):
     secure sign-ins (who, which website, how it went, any blocked reveal or
     copy) AND every time someone pressed Show or copied a saved login."""
     out, err = [], None
+    show_all = request.args.get('all') == '1'      # "Show all": the whole history, not just the latest
     try:
-        out = _vault_call('GET', '/api/cms/fills', params={'account_id': account_id}).get('fills', [])
+        out = _vault_call('GET', '/api/cms/fills', params={'account_id': account_id,
+                                                          'limit': 1000 if show_all else 50}).get('fills', [])
         for f in out:
             f['kind'] = 'signin'
     except Exception as e:
@@ -7735,9 +7737,9 @@ def customer_signin_log(account_id):
         c.execute("""SELECT at, who, action, after_json FROM cms_audit
                      WHERE table_name = 'AccountPersonalInfo'
                        AND action IN ('view_personal_info', 'copy_personal_info')
-                       AND at >= NOW() - INTERVAL '90 days'
+                       AND (%s OR at >= NOW() - INTERVAL '90 days')
                        AND (after_json::json ->> 'account_id') = %s
-                     ORDER BY at DESC LIMIT 50""", (str(account_id),))
+                     ORDER BY at DESC LIMIT %s""", (show_all, str(account_id), 1000 if show_all else 50))
         for at, who, action, aj in c.fetchall():
             try:
                 title = (json.loads(aj or '{}').get('title') or '')
@@ -7749,7 +7751,21 @@ def customer_signin_log(account_id):
     except Exception as e:
         err = err or ('views: ' + str(e)[:120])
     out.sort(key=lambda x: x.get('at') or '', reverse=True)
-    return jsonify({'fills': out[:60], 'error': err})
+    return jsonify({'fills': out if show_all else out[:60], 'all': show_all, 'error': err})
+
+
+@app.route('/api/personal-info/signin-status', methods=['GET'])
+@portal_or_manager
+def personal_info_signin_status():
+    """Live state of one sign-in started from this page (by its one-time
+    ticket): running with its latest step, done with the result, or stuck."""
+    t = (request.args.get('ticket') or '').strip()
+    if not t or len(t) > 200:
+        return jsonify({'state': 'unknown'}), 400
+    try:
+        return jsonify(_vault_call('GET', '/api/cms/signin-status', params={'ticket': t}))
+    except Exception as e:
+        return jsonify({'state': 'error', 'message': str(e)[:160]}), 502
 
 
 def _pi_shape(text):
@@ -16082,7 +16098,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'pi-sites-2'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'signin-live-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

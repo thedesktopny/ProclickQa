@@ -14374,13 +14374,53 @@ async function pvSignIn(id, btn){
   catch(e){ r = {error: e.message}; }
   if(r.error){ showToast(r.error, true); }
   else{
+    pvNote(btn, 'run', 'Starting…');
     const x = await pvAsk({type: 'claim', ticket: r.ticket, sites: r.sites}, 8000);
-    if(!x) showToast('The Secure Fill extension did not answer. Is it installed and allowed in Incognito?', true);
-    else if(x.error) showToast(x.error, true);
-    else showToast('Signing in on ' + x.host + ' — the result shows in the sign-in log below.');
-    setTimeout(pvLoadLog, 9000); setTimeout(pvLoadLog, 20000);
+    if(!x){ pvNote(btn, 'bad', 'The Secure Fill extension did not answer. Is it installed and allowed in Incognito?'); }
+    else if(x.error){ pvNote(btn, 'bad', x.error); }
+    else { await pvWatch(btn, r.ticket); }   // keeps the button busy until there is a result
+    pvLoadLog();
   }
   delete btn.dataset.busy; btn.textContent = label; pvPaint();
+}
+
+/* The live note under a "Sign in" button: what the sign-in is doing right now,
+   then the result. The vault says "stuck" as soon as the extension stops
+   reporting steps, so the note never hangs on "Signing in…". */
+function pvNote(btn, tone, text){
+  let n = btn.parentElement && btn.parentElement.querySelector('.pv-note[data-pi="' + btn.dataset.pi + '"]');
+  if(!n){
+    n = document.createElement('div'); n.className = 'pv-note'; n.dataset.pi = btn.dataset.pi;
+    n.style.cssText = 'flex-basis:100%;font-size:11.5px;margin-top:4px;line-height:1.35;';
+    btn.parentElement.style.flexWrap = 'wrap';      // the note goes on its own line under the row
+    btn.parentElement.appendChild(n);
+  }
+  const c = {run: 'var(--text2)', ok: 'var(--green)', warn: 'var(--yellow)', bad: 'var(--red)'}[tone] || 'var(--text2)';
+  const icon = {run: '⏳', ok: '✅', warn: '⚠️', bad: '❌'}[tone] || '';
+  n.style.color = c; n.textContent = icon + ' ' + text;
+  clearTimeout(n._t);
+  if(tone !== 'run') n._t = setTimeout(() => n.remove(), 90000);   // the result stays 1½ minutes, then the log has it
+}
+async function pvWatch(btn, ticket){
+  const t0 = Date.now();
+  while(Date.now() - t0 < 200000){
+    await new Promise(r => setTimeout(r, 2000));
+    let s; try{ s = await API.get('/api/personal-info/signin-status?ticket=' + encodeURIComponent(ticket)); }catch(e){ s = null; }
+    if(!s || s.state === 'error'){ if(Date.now() - t0 > 30000){ pvNote(btn, 'bad', 'Lost touch with the vault — check the result in the log below.'); return; } continue; }
+    const secs = ' (' + (s.age || Math.round((Date.now() - t0) / 1000)) + 's)';
+    if(s.state === 'waiting' || s.state === 'running'){
+      btn.textContent = 'Signing in…';
+      pvNote(btn, 'run', 'Signing in' + secs + ' — ' + (s.step || s.message || 'starting…')); continue;
+    }
+    if(s.state === 'done'){
+      const tone = s.tone === 'ok' ? 'ok' : s.tone === 'bad' ? 'bad' : 'warn';
+      pvNote(btn, tone, s.text + (s.reason ? ' — ' + s.reason : '') + (s.error_text ? ' “' + s.error_text.slice(0, 80) + '”' : ''));
+      return;
+    }
+    pvNote(btn, 'bad', s.message || "Didn't finish — press Sign in again.");   // stuck / unknown
+    return;
+  }
+  pvNote(btn, 'bad', "Took too long — check the website, then press Sign in again.");
 }
 const PV_EVENT = {reveal_blocked: 'tried to show the password', copy_blocked: 'tried to copy it',
   context_blocked: 'right-click on it', leak_cleared: 'password moved to another box', select_blocked: 'tried to select it'};
@@ -14390,14 +14430,17 @@ const PV_RESULT = {ok: ['Worked', 'var(--green)'], wrong_password: ['Site said w
   value_rejected: ["Site didn't take the filled text", 'var(--red)'], unknown: ['Unclear — still on the login page', 'var(--red)'],
   already_signed_in: ['Already signed in', 'var(--green)'],
   blocked_domain: ['Refused: wrong website', 'var(--red)'], aborted: ['Stopped (tab closed)', 'var(--text3)']};
-async function pvLoadLog(){
+let pvLogAll = false;
+async function pvLoadLog(all){
+  if(all !== undefined) pvLogAll = all;
   const box = document.getElementById('pv-log'); if(!box || !cuData || !cuData.account) return;
-  let r; try{ r = await API.get(`/api/customers/${cuData.account.id}/signin-log`); }catch(e){ return; }
+  let r; try{ r = await API.get(`/api/customers/${cuData.account.id}/signin-log` + (pvLogAll ? '?all=1' : '')); }catch(e){ return; }
   const f = (r && r.fills) || [];
   if(!f.length){ box.innerHTML = ''; return; }
+  const shown = pvLogAll ? f : f.slice(0, 20);
   box.innerHTML = `<div style="margin-top:14px;border-top:1px solid var(--border);padding-top:10px;">
     <div style="font-size:12.5px;font-weight:650;margin-bottom:6px;">🔒 Saved-login log <span style="font-weight:400;color:var(--text3);">— sign-ins, Show presses and blocked attempts</span></div>
-    ${f.slice(0, 20).map(x => { const o = x.kind === 'show' ? ['👁 Pressed Show — password seen', 'var(--yellow)']
+    ${shown.map(x => { const o = x.kind === 'show' ? ['👁 Pressed Show — password seen', 'var(--yellow)']
         : x.kind === 'copy' ? ['📋 Copied the saved login', 'var(--yellow)']
         : (PV_RESULT[x.outcome] || [x.outcome ? x.outcome : 'In progress…', 'var(--text3)']);
       const blocked = (x.events || []).length ? ' · ⚠ blocked: ' + [...new Set(x.events.map(e => PV_EVENT[e] || e))].join(', ') : '';
@@ -14407,6 +14450,9 @@ async function pvLoadLog(){
         <span style="color:${o[1]};font-weight:600;">${esc(o[0])}</span>
         <span style="color:var(--text3);">${esc(x.reason || '')}${x.error_text ? ' — “' + esc(x.error_text.slice(0, 80)) + '”' : ''}</span>
         ${blocked ? `<span style="color:var(--red);font-weight:600;">${esc(blocked)}</span>` : ''}</div>`; }).join('')}
+    <div style="margin-top:6px;font-size:12px;">${pvLogAll
+      ? `Showing all ${f.length}. <a href="#" onclick="pvLoadLog(false);return false;">Show only the latest 20</a>`
+      : (f.length > 20 || f.length >= 50 ? `Showing the latest 20. <a href="#" onclick="pvLoadLog(true);return false;">Show all</a>` : '')}</div>
   </div>`;
 }
 
