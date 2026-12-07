@@ -135,6 +135,16 @@ class WriteRefused(Exception):
     """The change was not allowed. The message says why, in plain terms."""
 
 
+class NeedsConfirm(WriteRefused):
+    """Refused until the agent confirms they checked (a repeat charge)."""
+
+
+class ChargeUnknown(Exception):
+    """The charge was sent but no clear answer came back — it may have gone
+    through. Never report this as "not charged": that is what makes an agent
+    press Purchase again and charge the customer twice."""
+
+
 def _check(table, values, creating):
     if table not in WRITABLE:
         raise WriteRefused('%s is not a table this system may change.' % table)
@@ -1192,9 +1202,22 @@ def _cardknox_sale(token, amount_cents, description, currency='USD', extra=None)
     body = _p.urlencode(fields).encode()
     req = _u.Request(CARDKNOX_URL, data=body,
                      headers={'Content-Type': 'application/x-www-form-urlencoded'})
-    with _u.urlopen(req, timeout=45) as resp:
-        raw = resp.read().decode('utf-8', 'replace')
+    import socket as _s
+    import urllib.error as _ue
+    try:
+        with _u.urlopen(req, timeout=45) as resp:
+            raw = resp.read().decode('utf-8', 'replace')
+    except _ue.URLError as e:
+        r = getattr(e, 'reason', None)
+        # only these mean the request never reached Cardknox at all
+        if isinstance(r, (ConnectionRefusedError, _s.gaierror)) and not isinstance(e, _ue.HTTPError):
+            raise RuntimeError('could not reach Cardknox (%s)' % str(r)[:80])
+        raise ChargeUnknown(str(e)[:150])
+    except Exception as e:                      # timed out / cut off while waiting for the answer
+        raise ChargeUnknown(str(e)[:150] or e.__class__.__name__)
     answer = dict(_p.parse_qsl(raw))
+    if not (answer.get('xStatus') or answer.get('xResult')):
+        raise ChargeUnknown('Cardknox gave an answer that could not be read')
     status = (answer.get('xStatus') or answer.get('xResult') or '').strip()
     if status.lower().startswith('appro') or status.upper() == 'A':
         return {'ref': answer.get('xRefNum'), 'auth': answer.get('xAuthCode'),
@@ -1333,7 +1356,24 @@ def save_card(account_id, card_token, exp_month, exp_year, who,
     return out
 
 
-def buy_package(account_id, package_id, card_id, who, note=None):
+def _recent_unsure_charge(account_id, price):
+    """A charge for this account in the last 30 minutes whose result was not
+    known (Cardknox did not answer in time). Returns minutes ago, or None."""
+    try:
+        from server import get_db
+        conn = get_db(); c = conn.cursor()
+        c.execute("""SELECT EXTRACT(EPOCH FROM (NOW() - at)) / 60 FROM cms_audit
+                     WHERE action = 'buy_package_unsure' AND at >= NOW() - INTERVAL '30 minutes'
+                       AND (after_json::json ->> 'account_id') = %s
+                       AND (after_json::json ->> 'price_cents') = %s
+                     ORDER BY at DESC LIMIT 1""", (str(account_id), str(price)))
+        r = c.fetchone(); conn.close()
+        return int(r[0]) if r else None
+    except Exception:
+        return None
+
+
+def buy_package(account_id, package_id, card_id, who, note=None, confirmed=False):
     """Sell a package: charge the card, record the sale, add the minutes.
 
     Follows PurchaseHelper.BuyPackage — charge first, then write PackageSold and
@@ -1393,17 +1433,24 @@ def buy_package(account_id, package_id, card_id, who, note=None):
             conn.close()
             raise WriteRefused('That card has nothing stored to charge.')
 
-    # A double press must not charge twice. The CMS has no guard against this;
-    # a repeat of the same sale within a minute is refused here.
-    cu.execute("""SELECT TOP 1 Id, Created FROM PackageSold
+    # A double press must not charge twice. The CMS has no guard against this.
+    # The same package for the same account within 10 minutes, or right after a
+    # charge whose result was not known, needs the agent to confirm they checked.
+    cu.execute("""SELECT TOP 1 Id, DATEDIFF(minute, Created, GETDATE()) FROM PackageSold
                   WHERE AccountId = %s AND PackageId = %s AND AmountPaid = %s
-                    AND Created >= DATEADD(minute, -1, GETDATE())""",
+                    AND Created >= DATEADD(minute, -10, GETDATE())""",
                (account_id, package_id, price))
     recent = cu.fetchone()
-    if recent:
+    if recent and price and not confirmed:
         conn.close()
-        raise WriteRefused('That exact purchase was just recorded a moment ago. '
-                           'Check the account before trying again.')
+        raise NeedsConfirm('This same package was sold to this customer %s minute(s) ago. '
+                           'Charge the card AGAIN?' % recent[1])
+    unsure = _recent_unsure_charge(account_id, price) if price else None
+    if unsure is not None and not confirmed:
+        conn.close()
+        raise NeedsConfirm('A charge of this amount %s minute(s) ago may have gone through — Cardknox did '
+                           'not answer in time. Check Cardknox (or ask David) that it was NOT charged '
+                           'before charging again. Charge the card again?' % unsure)
 
     out = {'table': 'PackageSold', 'action': 'buy_package', 'account_id': account_id,
            'dry_run': False,
@@ -1432,6 +1479,16 @@ def buy_package(account_id, package_id, card_id, who, note=None):
         except WriteRefused:
             conn.close()
             raise
+        except ChargeUnknown as e:
+            conn.close()
+            out['action'] = 'buy_package_unsure'
+            out['values'].update({'account_id': account_id, 'price_cents': price, 'reason': str(e)[:150]})
+            out.update({'ok': False, 'committed': False, 'charged': 'unknown',
+                        'error': ('Cardknox did not answer in time, so we do NOT know if the card was charged. '
+                                  'Do NOT press Purchase again. No minutes were added. Ask David to check '
+                                  'Cardknox: if it was charged, he adds the minutes; if not, sell it again.')})
+            _log(who, out)
+            return out
         except Exception as e:
             conn.close()
             out.update({'ok': False, 'committed': False, 'charged': False,

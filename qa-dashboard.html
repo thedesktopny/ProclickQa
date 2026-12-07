@@ -13157,8 +13157,18 @@ async function cuBuy(){
   btn.disabled = true; btn.textContent = 'Charging…';
   out.textContent = '';
   try{
-    const r = await API.post(`/api/customers/${cuData.account.id}/buy`,
-                             {package_id: buyPackageId, card_id: buyCardId});
+    let r = await API.post(`/api/customers/${cuData.account.id}/buy`,
+                           {package_id: buyPackageId, card_id: buyCardId});
+    // a repeat charge needs the agent to say they checked first
+    if(r.needs_confirm){
+      if(!confirm('⚠ ' + r.error)){ out.textContent = 'Not charged.'; return; }
+      r = await API.post(`/api/customers/${cuData.account.id}/buy`,
+                         {package_id: buyPackageId, card_id: buyCardId, confirmed: true});
+    }
+    if(r.charged === 'unknown'){
+      out.textContent = '⚠ ' + r.error;
+      return;
+    }
     if(r.error || r.ok === false){
       out.textContent = '❌ ' + (r.error || 'Could not complete the purchase.');
       if(r.charged){

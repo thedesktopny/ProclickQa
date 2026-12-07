@@ -11005,7 +11005,10 @@ def customer_buy_package(account_id):
     d = request.json or {}
     try:
         out = cms_write.buy_package(account_id, d.get('package_id'),
-                                    d.get('card_id'), _who(), note=d.get('note'))
+                                    d.get('card_id'), _who(), note=d.get('note'),
+                                    confirmed=bool(d.get('confirmed')))
+    except cms_write.NeedsConfirm as e:
+        return jsonify({'ok': False, 'needs_confirm': True, 'error': str(e)}), 409
     except cms_write.WriteRefused as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
     except Exception as e:
@@ -16098,7 +16101,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'signin-live-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'no-double-charge-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
