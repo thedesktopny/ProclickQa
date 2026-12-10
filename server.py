@@ -1117,6 +1117,22 @@ def init_db():
             last_used TIMESTAMP DEFAULT NOW(),
             expires_at TIMESTAMP NOT NULL
         )''')
+        # "Forgot password": a code emailed to the address on the CMS record.
+        # Keyed by what was typed, so the screen never reveals whether an
+        # account exists. Only the code's hash is kept.
+        c.execute('''CREATE TABLE IF NOT EXISTS portal_pw_reset (
+            id SERIAL PRIMARY KEY,
+            ident_key TEXT NOT NULL,
+            user_id TEXT,
+            code_hash TEXT,
+            sent_to TEXT,
+            ip TEXT,
+            attempts INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT NOW(),
+            expires_at TIMESTAMP NOT NULL,
+            used BOOLEAN DEFAULT FALSE
+        )''')
+        c.execute('CREATE INDEX IF NOT EXISTS idx_pwreset_key ON portal_pw_reset(ident_key)')
         c.execute('CREATE INDEX IF NOT EXISTS idx_2fa_user ON portal_2fa(user_id)')
         c.execute('CREATE INDEX IF NOT EXISTS idx_trusted_user ON portal_trusted_devices(user_id)')
         conn.commit()
@@ -6655,8 +6671,9 @@ def portal_diagnose():
 POSTMARK_URL = 'https://api.postmarkapp.com/email'
 
 
-def _send_code_email(to_address, code, name=''):
-    """Emails a sign-in code. Returns None on success, or why it failed."""
+def _send_code_email(to_address, code, name='', purpose='signin'):
+    """Emails a sign-in code (or, with purpose='reset', a password-reset code).
+    Returns None on success, or why it failed."""
     token = os.getenv('POSTMARK_TOKEN', '').strip()
     if not token:
         return 'Two-step sign-in is not set up yet (POSTMARK_TOKEN).'
@@ -6738,6 +6755,27 @@ def _send_code_email(to_address, code, name=''):
         'HtmlBody': html,
         'MessageStream': os.getenv('POSTMARK_STREAM', 'outbound'),
     }
+    if purpose == 'reset':
+        warn_old = ('If you did not just try to sign in, somebody has your password — '
+                    'tell David straight away.')
+        warn_new = ('If you did not ask to reset your password, ignore this email — '
+                    'your password stays the same.')
+        body['Subject'] = '%s is your ProClick password reset code' % code
+        body['TextBody'] = text.replace('verification code', 'password reset code').replace(warn_old, warn_new)
+        body['HtmlBody'] = (html.replace('Two-step sign-in', 'Reset your password')
+                            .replace('verification code', 'password reset code')
+                            .replace('If you did not just try to sign in, somebody else has your password.\n              Tell David straight away.',
+                                     'If you did not ask to reset your password, ignore this email — your password stays the same.'))
+        body['HtmlBody'] = body['HtmlBody'].replace('next <strong>10 minutes</strong>', 'next <strong>15 minutes</strong>')
+        body['TextBody'] = body['TextBody'].replace('next 10 minutes', 'next 15 minutes')
+    return _postmark_send(body)
+
+
+def _postmark_send(body):
+    """Sends one Postmark email. Returns None on success, or why it failed."""
+    token = os.getenv('POSTMARK_TOKEN', '').strip()
+    if not token:
+        return 'Email is not set up yet (POSTMARK_TOKEN).'
     try:
         req = urllib.request.Request(
             POSTMARK_URL, data=json.dumps(body).encode(),
@@ -7038,6 +7076,175 @@ def portal_verify_code():
     if not user:
         return jsonify({'ok': False, 'error': 'That account could not be found.'}), 403
     return _issue_portal_session(user, remember_device=bool(d.get('remember_device')))
+
+
+# ─── FORGOT PASSWORD ─────────────────────────────────────────────────────────
+# Anyone can reset their own password, like on any website: a six-digit code
+# goes to the email address on their CMS record, and the code plus a new
+# password changes it — in the old CMS too, since both read the same login.
+# The guard rails: nobody who has left (or is locked for good) gets a code; the
+# screen says the same thing whether or not an account exists; codes last 15
+# minutes, die after 5 wrong tries, and a name or a computer can only ask a few
+# times an hour; every reset signs the person out everywhere, tells them by
+# email, and raises an alert so a manager sees it.
+_RESET_SENT_MSG = ('If that account exists, a 6-digit code is on its way to the email '
+                   'address on file. It works for 15 minutes.')
+
+
+def _reset_key(identifier):
+    return _hash_secret('reset-ident:' + (identifier or '').strip().lower())
+
+
+def _client_ip():
+    return (request.headers.get('X-Forwarded-For') or request.remote_addr or '').split(',')[0].strip()[:60]
+
+
+def _password_changed_email(to_address, name, by_whom):
+    """Tells the person their password changed, so a reset they did not do
+    is noticed by the one person sure to care."""
+    if not to_address or '@' not in to_address:
+        return 'no email address'
+    who = ('by %s' % by_whom) if by_whom else 'using "Forgot password"'
+    lines = ['Hello %s,' % (name or 'there'),
+             'The password for your ProClick sign-in was just changed %s.' % who,
+             'It works for the old CMS and the new one.',
+             'If this was not you, tell David straight away.']
+    html = ('<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;font-size:14px;'
+            'color:#1b1f33;line-height:1.65;max-width:440px;">'
+            '<div style="background:#4F6EF7;color:#fff;padding:14px 20px;border-radius:10px 10px 0 0;'
+            'font-weight:700;">ProClick — password changed</div>'
+            '<div style="border:1px solid #e4e6f0;border-top:0;border-radius:0 0 10px 10px;padding:20px;">' +
+            ''.join('<p style="margin:0 0 8px;">%s</p>' % l for l in lines) + '</div></div>')
+    return _postmark_send({
+        'From': os.getenv('POSTMARK_FROM', 'david@myhellodesk.com').strip(),
+        'To': to_address, 'Subject': 'Your ProClick password was changed',
+        'TextBody': '\n\n'.join(lines) + '\n\nProClick\n', 'HtmlBody': html,
+        'MessageStream': os.getenv('POSTMARK_STREAM', 'outbound')})
+
+
+@app.route('/api/portal/forgot', methods=['POST'])
+def portal_forgot():
+    """Step 1: email a reset code. Always answers the same way."""
+    import cms_db, secrets, time as _t
+    d = request.json or {}
+    ident = (d.get('username') or '').strip()[:200]
+    _t.sleep(0.5)
+    if not ident:
+        return jsonify({'ok': False, 'error': 'Enter your user name or email.'}), 400
+    key, ip = _reset_key(ident), _client_ip()
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute("""SELECT
+                       (SELECT COUNT(*) FROM portal_pw_reset WHERE ident_key = %s
+                          AND created_at > NOW() - INTERVAL '1 hour'),
+                       (SELECT COUNT(*) FROM portal_pw_reset WHERE ip = %s
+                          AND created_at > NOW() - INTERVAL '1 hour')""", (key, ip))
+        per_name, per_ip = [int(x or 0) for x in c.fetchone()]
+        conn.close()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'Could not start the reset: ' + str(e)[:120]}), 400
+    if per_name >= 3 or per_ip >= 10:
+        return jsonify({'ok': False, 'error': 'Too many reset requests. Wait an hour and try again, '
+                                              'or ask a manager to set a new password for you.'}), 429
+
+    try:
+        login = cms_db.login_for_reset(ident)
+    except Exception as e:
+        print('[reset] lookup failed: ' + str(e)[:140])
+        login = None
+    code = '%06d' % secrets.randbelow(1000000)
+    sendable = bool(login and login['active'] and '@' in (login.get('email') or ''))
+    try:
+        conn = get_db(); c = conn.cursor()
+        # a new request voids any older code for the same name
+        c.execute('UPDATE portal_pw_reset SET used = TRUE WHERE ident_key = %s AND used = FALSE', (key,))
+        # a row is written even when nothing is sent, so the hourly limit
+        # counts guesses at names that do not exist too
+        c.execute("""INSERT INTO portal_pw_reset (ident_key, user_id, code_hash, sent_to, ip, expires_at, used)
+                     VALUES (%s, %s, %s, %s, %s, NOW() + INTERVAL '15 minutes', %s)""",
+                  (key, login['user_id'] if sendable else None,
+                   _hash_secret(code) if sendable else None,
+                   login['email'] if sendable else None, ip, not sendable))
+        conn.commit(); conn.close()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'Could not start the reset: ' + str(e)[:120]}), 400
+    if sendable:
+        problem = _send_code_email(login['email'], code, login.get('name', ''), purpose='reset')
+        if problem:
+            print('[reset] code email not sent: ' + problem)
+    elif login and not login['active']:
+        print('[reset] refused for a disabled login: %s' % login.get('username'))
+    return jsonify({'ok': True, 'message': _RESET_SENT_MSG})
+
+
+@app.route('/api/portal/reset-password', methods=['POST'])
+def portal_reset_password():
+    """Step 2: the emailed code and a new password."""
+    import cms_db, cms_write, time as _t
+    d = request.json or {}
+    ident = (d.get('username') or '').strip()[:200]
+    code = ''.join(ch for ch in str(d.get('code') or '') if ch.isdigit())
+    new_pw = d.get('password') or ''
+    _t.sleep(0.4)
+    if len(code) != 6:
+        return jsonify({'ok': False, 'error': 'Enter the 6-digit code from the email.'}), 400
+    if len(new_pw) < 8:
+        return jsonify({'ok': False, 'error': 'The new password must be at least 8 characters.'}), 400
+    key = _reset_key(ident)
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute("""SELECT id, user_id, code_hash, attempts FROM portal_pw_reset
+                     WHERE ident_key = %s AND used = FALSE AND expires_at > NOW()
+                     ORDER BY id DESC LIMIT 1""", (key,))
+        row = c.fetchone()
+        if not row or not row[2]:
+            conn.close()
+            return jsonify({'ok': False, 'error': 'That code is not right or has expired. '
+                                                  'Ask for a new one.'}), 403
+        row_id, user_id, code_hash, attempts = int(row[0]), str(row[1]), row[2], int(row[3] or 0)
+        if attempts >= 5:
+            c.execute('UPDATE portal_pw_reset SET used = TRUE WHERE id = %s', (row_id,))
+            conn.commit(); conn.close()
+            return jsonify({'ok': False, 'error': 'Too many wrong tries. Ask for a new code.'}), 403
+        if _hash_secret(code) != code_hash:
+            c.execute('UPDATE portal_pw_reset SET attempts = attempts + 1 WHERE id = %s', (row_id,))
+            conn.commit(); conn.close()
+            left = 4 - attempts
+            return jsonify({'ok': False, 'error': 'That code is not right. %d %s left.'
+                                                  % (left, 'try' if left == 1 else 'tries')}), 403
+        conn.close()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'Could not check the code: ' + str(e)[:120]}), 400
+
+    # someone disabled after the code was sent still cannot use it
+    try:
+        login = cms_db.login_for_reset(ident)
+    except Exception:
+        login = None
+    if not login or str(login['user_id']) != user_id or not login['active']:
+        return jsonify({'ok': False, 'error': 'This account cannot be reset. Ask a manager.'}), 403
+
+    who = {'name': '%s (forgot password)' % login.get('name'), 'employee_id': login.get('employee_id')}
+    try:
+        out = cms_write.set_password(new_pw, who, user_id=user_id, how='forgot password')
+    except cms_write.WriteRefused as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'The password could not be changed.',
+                        'raw_error': str(e)[:200]}), 400
+    if not out.get('ok'):
+        return jsonify({'ok': False, 'error': out.get('error') or 'The password could not be changed.'}), 400
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute('UPDATE portal_pw_reset SET used = TRUE WHERE ident_key = %s', (key,))
+        conn.commit(); conn.close()
+    except Exception:
+        pass
+    revoke_portal_sessions(user_id, 'password reset')
+    _password_changed_email(out.get('email'), out.get('name'), None)
+    _raise_security_alert('password_reset_self', '%s reset their own password' % out.get('name'),
+                          {'from_ip': _client_ip()}, who, severity='info')
+    return jsonify({'ok': True, 'message': 'Your password is changed. Sign in with the new one.'})
 
 
 @app.route('/api/portal/me', methods=['GET'])
@@ -9716,6 +9923,41 @@ def enable_agent_route(employee_id):
             _sync_left_firm_removals(force=True)
         except Exception:
             pass
+    return jsonify(out), (200 if out.get('ok') else 400)
+
+
+@app.route('/api/agents/<int:employee_id>/password', methods=['POST'])
+@portal_manager_only
+def set_agent_password_route(employee_id):
+    """A manager sets a new password for someone who cannot reset their own.
+    Only an admin can do it for a manager or an admin. The person is signed
+    out everywhere and told by email."""
+    import cms_write
+    d = request.json or {}
+    p = _portal_user(request.headers.get('X-Portal-Ticket', '')) or {}
+    try:
+        roles = ' '.join(_employee_roles(employee_id))
+    except Exception:
+        roles = ''
+    if ('admin' in roles or 'owner' in roles or 'manager' in roles) and p and not p.get('a'):
+        return jsonify({'ok': False, 'error': 'Only an admin can set a password for a manager or an admin.'}), 403
+    who = _who()
+    try:
+        out = cms_write.set_password(d.get('password') or '', who, employee_id=employee_id,
+                                     how='set by manager')
+    except cms_write.WriteRefused as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'The password could not be changed.',
+                        'raw_error': str(e)[:300]}), 400
+    if out.get('ok'):
+        revoke_portal_sessions(out['user_id'], 'password set by ' + (who.get('name') or 'manager'))
+        problem = _password_changed_email(out.get('email'), out.get('name'), who.get('name') or 'a manager')
+        out['meaning'] += (' They were emailed about it.' if not problem else '')
+        _raise_security_alert('password_set_by_manager',
+                              'The password for %s was changed by %s' % (out.get('name'), who.get('name')),
+                              {'employee_id': employee_id}, who, severity='info')
+    out.pop('email', None)
     return jsonify(out), (200 if out.get('ok') else 400)
 
 
@@ -16101,7 +16343,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'no-double-charge-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'password-reset-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

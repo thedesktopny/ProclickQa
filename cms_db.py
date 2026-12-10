@@ -874,6 +874,37 @@ def portal_user_by_id(user_id):
     }
 
 
+def login_for_reset(identifier):
+    """Finds the sign-in behind a user name or email, for "Forgot password".
+
+    Returns None when there is no such login. 'active' is False for anyone who
+    has left (LeftFirm) or whose sign-in is locked for good — a reset must
+    never let a former employee back in.
+    """
+    u = (identifier or '').strip()
+    if not u:
+        return None
+    conn = _connect(); cu = conn.cursor()
+    try:
+        cu.execute("""SELECT TOP 1 Id, UserName, Email, LockoutEndDateUtc
+                      FROM AspNetUsers WHERE UserName = %s OR Email = %s""", (u, u))
+        r = cu.fetchone()
+        if not r:
+            return None
+        uid, uname, email, lock_until = str(r[0]), r[1], r[2], r[3]
+        cu.execute("""SELECT TOP 1 Id, FirstName, LastName, ISNULL(LeftFirm, 0)
+                      FROM Employee WHERE AspNetUserId = %s""", (uid,))
+        emp = cu.fetchone()
+    finally:
+        conn.close()
+    locked_for_good = bool(lock_until and str(lock_until).startswith('9999'))
+    left = bool(emp and emp[3])
+    return {'user_id': uid, 'username': uname, 'email': (email or '').strip(),
+            'employee_id': int(emp[0]) if emp else None,
+            'name': (('%s %s' % (emp[1] or '', emp[2] or '')).strip() if emp else (uname or email)),
+            'active': not left and not locked_for_good}
+
+
 def portal_login(username, password):
     """Sign in with a CMS account.
 

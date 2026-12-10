@@ -1997,6 +1997,85 @@ def unlock_login(employee_id, who=None):
     return out
 
 
+def set_password(new_password, who=None, user_id=None, employee_id=None, how=''):
+    """Gives a sign-in a new password — from "Forgot password" or a manager.
+
+    Stored in the older ASP.NET Identity format so the old CMS and this one
+    both accept it. A new SecurityStamp signs the person out of the old CMS
+    everywhere, failed-attempt counts are cleared, and a short lockout from
+    wrong passwords is lifted. A permanent lock (someone who left) is never
+    lifted here — that is what Enable is for.
+    """
+    import aspnet_auth, uuid
+    pw = new_password or ''
+    if len(pw) < 8:
+        raise WriteRefused('The new password must be at least 8 characters.')
+    if len(pw) > 128:
+        raise WriteRefused('That password is too long.')
+    new_hash = aspnet_auth.make_hash_v2(pw)
+    if not aspnet_auth.verify_password(pw, new_hash):
+        raise WriteRefused('The password could not be stored safely. Nothing was changed.')
+
+    conn = cms_db._connect()
+    out = {'table': 'AspNetUsers', 'action': 'set_password', 'dry_run': False,
+           'values': {'employee_id': employee_id, 'how': how}}
+    try:
+        cu = conn.cursor()
+        cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
+        if employee_id and not user_id:
+            cu.execute('SELECT TOP 1 AspNetUserId FROM Employee WHERE Id = %s', (int(employee_id),))
+            r = cu.fetchone()
+            if not r or not r[0]:
+                raise WriteRefused('That employee has no sign-in.')
+            user_id = str(r[0])
+        cu.execute("""SELECT TOP 1 u.UserName, u.Email, e.FirstName, e.LastName, e.Id
+                      FROM AspNetUsers u LEFT JOIN Employee e ON e.AspNetUserId = u.Id
+                      WHERE u.Id = %s""", (str(user_id),))
+        r = cu.fetchone()
+        if not r:
+            raise WriteRefused('That sign-in no longer exists.')
+        name = ('%s %s' % (r[2] or '', r[3] or '')).strip() or r[0] or r[1]
+        if pw.strip().lower() in [str(x or '').strip().lower() for x in (r[0], r[1])]:
+            raise WriteRefused('The password cannot be the same as the user name.')
+        out['values']['employee_id'] = employee_id or (int(r[4]) if r[4] else None)
+
+        cu.execute("""UPDATE [AspNetUsers]
+                      SET PasswordHash = %s, SecurityStamp = %s, AccessFailedCount = 0,
+                          LockoutEndDateUtc = CASE WHEN LockoutEndDateUtc >= '9999-01-01'
+                                                   THEN LockoutEndDateUtc ELSE NULL END
+                      WHERE Id = %s""", (new_hash, str(uuid.uuid4()), str(user_id)))
+        conn.commit()
+
+        check = conn.cursor()
+        check.execute('SELECT PasswordHash FROM AspNetUsers WHERE Id = %s', (str(user_id),))
+        back = check.fetchone()
+        if not back or back[0] != new_hash:
+            raise RuntimeError('the new password did not save')
+        out.update({'ok': True, 'committed': True, 'name': name, 'user_id': str(user_id),
+                    'email': (r[1] or '').strip(),
+                    'meaning': 'The password for %s is changed. It works in the old CMS and here.' % name})
+    except WriteRefused:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        raise
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        out.update({'ok': False, 'committed': False,
+                    'error': _explain(e), 'raw_error': str(e)[:300]})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    _log(who, out)
+    return out
+
+
 def set_disabled(employee_id, disabled, who=None, reason=None):
     """Disable someone who has left, or bring them back — what the old CMS
     does under Employees: LeftFirm on the Employee row, and the sign-in locked

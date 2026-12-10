@@ -1228,6 +1228,35 @@ input[type="checkbox"]:focus-visible{ box-shadow:0 0 0 3px rgba(123,108,246,.2);
              style="width:100%;font-size:15px;padding:12px 14px;">
       <div id="portal-err" style="color:var(--red);font-size:12.5px;min-height:20px;margin:8px 0 2px;"></div>
       <button onclick="portalLogin()" class="btn btn-primary" style="width:100%;padding:11px;">Sign in</button>
+      <div style="text-align:center;margin-top:12px;">
+        <a href="#" onclick="portalForgotOpen();return false;" style="font-size:12.5px;color:var(--accent);">Forgot password?</a></div>
+    </div>
+
+    <div id="portal-step-forgot" style="display:none;">
+      <div style="font-size:15px;font-weight:650;margin-bottom:4px;">Reset your password</div>
+      <div id="pf-a">
+        <div style="font-size:12.5px;color:var(--text3);line-height:1.6;margin-bottom:12px;">
+          Enter your user name or email. We'll email a 6-digit code to the address on your CMS record.</div>
+        <input id="pf-user" class="cms-in" placeholder="User name or email" autocomplete="username"
+               onkeydown="if(event.key==='Enter')portalForgotSend()"
+               style="width:100%;font-size:15px;padding:12px 14px;">
+        <button id="pf-send" onclick="portalForgotSend()" class="btn btn-primary" style="width:100%;padding:11px;margin-top:12px;">Email me a code</button>
+      </div>
+      <div id="pf-b" style="display:none;">
+        <div id="pf-sent" style="font-size:12.5px;color:var(--text2);line-height:1.6;margin-bottom:12px;"></div>
+        <input id="pf-code" class="cms-in" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code"
+               style="width:100%;font-size:24px;padding:10px 14px;text-align:center;letter-spacing:.32em;margin-bottom:10px;">
+        <input id="pf-pass" class="cms-in" type="password" placeholder="New password (8+ characters)" autocomplete="new-password"
+               style="width:100%;font-size:15px;padding:12px 14px;margin-bottom:10px;">
+        <input id="pf-pass2" class="cms-in" type="password" placeholder="New password again" autocomplete="new-password"
+               onkeydown="if(event.key==='Enter')portalForgotReset()"
+               style="width:100%;font-size:15px;padding:12px 14px;">
+        <button id="pf-go" onclick="portalForgotReset()" class="btn btn-primary" style="width:100%;padding:11px;margin-top:12px;">Set new password</button>
+        <div style="text-align:center;margin-top:10px;">
+          <a href="#" onclick="portalForgotSend(true);return false;" style="font-size:12px;color:var(--text3);">Didn't get it? Send a new code</a></div>
+      </div>
+      <div id="pf-err" style="color:var(--red);font-size:12.5px;min-height:20px;margin:8px 0 2px;"></div>
+      <button onclick="portalForgotClose()" class="btn btn-outline" style="width:100%;padding:9px;font-size:12.5px;">Back to sign in</button>
     </div>
 
     <div id="portal-step-code" style="display:none;">
@@ -5629,6 +5658,71 @@ function portalBackToPassword(){
   portalChallenge = null;
 }
 
+/* ── Forgot password ── a code to the email on the CMS record, then a new
+   password. The screen says the same thing whether or not the account exists. */
+function portalForgotOpen(){
+  document.getElementById('portal-step-password').style.display = 'none';
+  document.getElementById('portal-step-code').style.display = 'none';
+  document.getElementById('portal-step-forgot').style.display = '';
+  document.getElementById('pf-a').style.display = '';
+  document.getElementById('pf-b').style.display = 'none';
+  document.getElementById('pf-err').textContent = '';
+  const u = document.getElementById('portal-user').value.trim();
+  document.getElementById('pf-user').value = u;
+  setTimeout(()=>document.getElementById('pf-user').focus(), 60);
+}
+function portalForgotClose(msg){
+  document.getElementById('portal-step-forgot').style.display = 'none';
+  document.getElementById('portal-step-password').style.display = '';
+  const err = document.getElementById('portal-err');
+  err.style.color = msg ? 'var(--green)' : 'var(--red)';
+  err.textContent = msg || '';
+  setTimeout(()=>document.getElementById(msg ? 'portal-pass' : 'portal-user').focus(), 60);
+}
+async function portalForgotSend(again){
+  const u = document.getElementById('pf-user').value.trim();
+  const err = document.getElementById('pf-err');
+  err.style.color = 'var(--red)'; err.textContent = '';
+  if(!u){ err.textContent = 'Enter your user name or email.'; return; }
+  const btn = document.getElementById('pf-send');
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Sending…';
+  try{
+    const res = await fetch('/api/portal/forgot', {method:'POST', headers:{'Content-Type':'application/json'},
+                                                   body: JSON.stringify({username:u})});
+    const r = await res.json();
+    if(!r.ok){ err.textContent = r.error || 'Could not send a code.'; return; }
+    document.getElementById('pf-a').style.display = 'none';
+    document.getElementById('pf-b').style.display = '';
+    document.getElementById('pf-sent').textContent = r.message;
+    if(again){ err.style.color = 'var(--text3)'; err.textContent = 'A new code was sent — use the newest email.'; }
+    setTimeout(()=>document.getElementById('pf-code').focus(), 60);
+  }catch(e){ err.textContent = 'Could not reach the server.'; }
+  finally{ btn.disabled = false; btn.textContent = 'Email me a code'; }
+}
+async function portalForgotReset(){
+  const u = document.getElementById('pf-user').value.trim();
+  const code = (document.getElementById('pf-code').value || '').replace(/\D/g, '');
+  const p1 = document.getElementById('pf-pass').value, p2 = document.getElementById('pf-pass2').value;
+  const err = document.getElementById('pf-err');
+  err.style.color = 'var(--red)'; err.textContent = '';
+  if(code.length !== 6){ err.textContent = 'Enter the 6-digit code from the email.'; return; }
+  if(p1.length < 8){ err.textContent = 'The new password must be at least 8 characters.'; return; }
+  if(p1 !== p2){ err.textContent = 'The two passwords are not the same.'; return; }
+  const btn = document.getElementById('pf-go');
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Saving…';
+  try{
+    const res = await fetch('/api/portal/reset-password', {method:'POST', headers:{'Content-Type':'application/json'},
+                                                           body: JSON.stringify({username:u, code, password:p1})});
+    const r = await res.json();
+    if(!r.ok){ err.textContent = r.error || 'Could not change the password.'; return; }
+    document.getElementById('portal-user').value = u;
+    document.getElementById('portal-pass').value = '';
+    ['pf-code','pf-pass','pf-pass2'].forEach(id => document.getElementById(id).value = '');
+    portalForgotClose(r.message || 'Your password is changed. Sign in with the new one.');
+  }catch(e){ err.textContent = 'Could not reach the server.'; }
+  finally{ btn.disabled = false; btn.textContent = 'Set new password'; }
+}
+
 function portalFinishLogin(r){
     // The expired-session bar was appended to the body and never removed, so
     // it stayed across a fresh sign-in — telling somebody who had just signed
@@ -6163,6 +6257,7 @@ function alRender(){
               : '<span style="color:var(--green)">Active</span>'}</td>
         ${portalIsManager ? `<td style="text-align:right;white-space:nowrap;">
           ${a.left_firm ? '' : `<button class="cn-chip" onclick="event.stopPropagation();cmsEditAgent(${a.id})">Edit</button>`}
+          ${a.left_firm ? '' : `<button class="cn-chip" onclick="event.stopPropagation();alPasswordAsk(${a.id})">Password</button>`}
           ${a.locked && !a.left_firm ? `<button class="cn-chip" onclick="event.stopPropagation();alUnlock(${a.id})">Unlock</button>` : ''}
           ${a.left_firm
             ? `<button class="cn-chip" onclick="event.stopPropagation();alEnable(${a.id})">Enable</button>`
@@ -6225,6 +6320,46 @@ async function alEnable(id){
     showToast(r.meaning || 'Enabled');
     loadAgentList();
   }catch(e){ showToast(e.message, true); }
+}
+/* A manager sets a new password for someone (only an admin for a manager). */
+function alPasswordAsk(id){
+  const a = alFind(id), name = esc(a.name || 'this person');
+  document.getElementById('ac-out-modal')?.remove();
+  const m = document.createElement('div');
+  m.id = 'ac-out-modal'; m.className = 'ac-out-bg';
+  m.onclick = e => { if(e.target === m) m.remove(); };
+  m.innerHTML = `<div class="ac-out-box" role="dialog" aria-label="Set password">
+      <div style="font-size:16px;font-weight:650;">New password for ${name}</div>
+      <div style="font-size:12.5px;color:var(--text3);margin:6px 0 12px;line-height:1.5;">
+        It works in the old CMS and this one. They are signed out everywhere and get an email saying it was changed.
+        Everyone can also reset their own with “Forgot password?” on the sign-in page.</div>
+      <input id="al-pw1" class="cms-in" type="password" autocomplete="new-password" placeholder="New password (8+ characters)" style="width:100%;margin-bottom:8px;">
+      <input id="al-pw2" class="cms-in" type="password" autocomplete="new-password" placeholder="New password again" style="width:100%;"
+             onkeydown="if(event.key==='Enter')alPasswordDo(${id})">
+      <label style="font-size:12px;color:var(--text3);display:flex;gap:6px;align-items:center;margin-top:8px;">
+        <input type="checkbox" onchange="['al-pw1','al-pw2'].forEach(i=>document.getElementById(i).type=this.checked?'text':'password')"> Show</label>
+      <div id="al-pw-err" style="color:var(--red);font-size:12px;min-height:16px;margin-top:6px;"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px;">
+        <button class="btn btn-secondary" onclick="document.getElementById('ac-out-modal').remove()">Cancel</button>
+        <button class="btn btn-primary" id="al-pw-go" onclick="alPasswordDo(${id})">Set password</button>
+      </div></div>`;
+  document.body.appendChild(m);
+  document.getElementById('al-pw1').focus();
+}
+async function alPasswordDo(id){
+  const p1 = document.getElementById('al-pw1').value, p2 = document.getElementById('al-pw2').value;
+  const btn = document.getElementById('al-pw-go'), err = document.getElementById('al-pw-err');
+  err.textContent = '';
+  if(p1.length < 8){ err.textContent = 'At least 8 characters.'; return; }
+  if(p1 !== p2){ err.textContent = 'The two passwords are not the same.'; return; }
+  btn.disabled = true; btn.textContent = 'Saving…';
+  try{
+    const r = await API.post('/api/agents/' + id + '/password', {password: p1});
+    if(r.error || r.ok === false){ err.textContent = r.error || 'Could not change it.'; btn.disabled = false; btn.textContent = 'Set password'; return; }
+    document.getElementById('ac-out-modal')?.remove();
+    showToast(r.meaning || 'Password changed');
+    loadAgentList();
+  }catch(e){ err.textContent = e.message; btn.disabled = false; btn.textContent = 'Set password'; }
 }
 async function alUnlock(id){
   const a = alFind(id);
