@@ -2918,17 +2918,33 @@ def date_coverage():
 
 @app.route('/api/agent-names', methods=['GET'])
 def agent_names():
-    """Agents who actually have scored calls — for the filter list."""
+    """Names for the agent filter. It used to list only agents with a scored
+    call, so anyone new was missing until their first call got a score. Now it
+    is every active agent in the CMS plus anyone with calls here, and the ones
+    with no scored call yet are listed in 'unscored' so the page can say so."""
     def build():
         conn = get_db(); c = conn.cursor()
-        c.execute("""SELECT DISTINCT TRIM(agent_name) FROM calls
+        c.execute("""SELECT TRIM(agent_name), MAX(CASE WHEN overall_score > 0 THEN 1 ELSE 0 END)
+                     FROM calls
                      WHERE agent_name IS NOT NULL AND TRIM(agent_name) <> ''
-                       AND overall_score > 0
-                     ORDER BY 1""")
-        names = [r[0] for r in c.fetchall()]
+                     GROUP BY TRIM(agent_name)""")
+        scored = {}
+        for name, has in c.fetchall():
+            if name.lower().startswith('ext '):
+                continue
+            scored[name] = bool(has)
         conn.close()
-        return names
-    return jsonify({'agents': _cached('agent-names', 300, build)})
+        try:
+            import cms_db
+            for a in cms_db.agent_list()['agents']:
+                n = (a.get('name') or '').strip()
+                if n and n != '(no name)' and n not in scored:
+                    scored[n] = False
+        except Exception as e:
+            print('[agent-names] CMS list unavailable: ' + str(e)[:120])
+        names = sorted(scored, key=lambda x: x.lower())
+        return {'agents': names, 'unscored': [n for n in names if not scored[n]]}
+    return jsonify(_cached('agent-names-2', 300, build))
 
 
 @app.route('/api/calls', methods=['GET'])
@@ -16343,7 +16359,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'password-reset-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'agent-list-all-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

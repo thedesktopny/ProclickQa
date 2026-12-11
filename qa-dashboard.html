@@ -8484,9 +8484,10 @@ async function qfInit(page){
   try{
     const r = await API.get('/api/agent-names');
     const sel = bar.querySelector('.qf-agent');
+    const unscored = new Set(r.unscored || []);
     (r.agents || []).forEach(name=>{
       const o = document.createElement('option');
-      o.value = name; o.textContent = name;
+      o.value = name; o.textContent = name + (unscored.has(name) ? ' (no scored calls yet)' : '');
       sel.appendChild(o);
     });
   }catch(e){}
