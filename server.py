@@ -7977,6 +7977,90 @@ def customer_signin_log(account_id):
     return jsonify({'fills': out if show_all else out[:60], 'all': show_all, 'error': err})
 
 
+# ─── CARDS FOR WEBSITES (ProClick Secure Fill) ───────────────────────────────
+# The customer's card for paying on websites lives in the VAULT, not here: the
+# customer types it on a texted link, the CMS only ever sees "Visa •••• 4242",
+# and "Use" hands the extension a one-time ticket to fill the checkout page.
+# (The Cardknox cards on file can't be used for this — they are tokens, not
+# card numbers.)
+def _sc_audit(action, account_id, detail):
+    who = _who()
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute("""INSERT INTO cms_audit (who, employee_id, action, table_name, row_id, before_json, after_json, committed)
+                     VALUES (%s, %s, %s, 'VaultCard', %s, NULL, %s, TRUE)""",
+                  (who.get('name'), who.get('employee_id'), action, account_id,
+                   json.dumps(dict(detail, account_id=account_id,
+                                   ip=request.headers.get('X-Forwarded-For', request.remote_addr)))))
+        conn.commit(); conn.close()
+    except Exception as e:
+        print('[secure-cards] audit failed: ' + str(e)[:160])
+    return who
+
+
+@app.route('/api/customers/<int:account_id>/secure-cards', methods=['GET'])
+@portal_or_manager
+def secure_cards(account_id):
+    if not all(_vault_cfg()):
+        return jsonify({'enabled': False, 'cards': [], 'uses': []})
+    try:
+        r = _vault_call('GET', '/api/cms/cards', params={'account_id': account_id})
+    except Exception as e:
+        return jsonify({'enabled': True, 'error': str(e)[:160], 'cards': [], 'uses': []})
+    r['enabled'] = True
+    return jsonify(r)
+
+
+@app.route('/api/customers/<int:account_id>/secure-cards/link', methods=['POST'])
+@portal_or_manager
+def secure_cards_link(account_id):
+    """A one-time link (24 hours) where the customer types their card. With
+    send=true it is texted to the customer's number straight away."""
+    import cms_write
+    d = request.json or {}
+    who = _sc_audit('vault_card_link', account_id, {'sent': bool(d.get('send'))})
+    try:
+        r = _vault_call('POST', '/api/cms/card-link', {'account_id': account_id, 'agent': who.get('name'),
+                                                       'customer_name': (d.get('name') or '')[:80], 'hours': 24})
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 502
+    out = {'url': r['url'], 'hours': r.get('hours', 24), 'sent': False}
+    if d.get('send'):
+        msg = ('ProClick: to save your card for us to use on websites, enter it here: %s\n'
+               'Our team only ever sees the last 4 digits. The link works for 24 hours.' % r['url'])
+        try:
+            sent = cms_write.send_text(account_id, msg, who)
+            out['sent'] = bool(sent.get('ok', True))
+            if not out['sent']:
+                out['send_error'] = sent.get('error') or 'not sent'
+        except Exception as e:
+            out['send_error'] = str(e)[:160]
+    return jsonify(out)
+
+
+@app.route('/api/customers/<int:account_id>/secure-cards/<int:card_id>/use', methods=['POST'])
+@portal_or_manager
+def secure_cards_use(account_id, card_id):
+    who = _sc_audit('vault_card_use', account_id, {'card_id': card_id})
+    try:
+        r = _vault_call('POST', '/api/cms/card-ticket', {'account_id': account_id, 'card_id': card_id,
+                                                         'agent': who.get('name'), 'employee_id': who.get('employee_id')})
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    return jsonify(r)
+
+
+@app.route('/api/customers/<int:account_id>/secure-cards/<int:card_id>/remove', methods=['POST'])
+@portal_manager_only
+def secure_cards_remove(account_id, card_id):
+    who = _sc_audit('vault_card_remove', account_id, {'card_id': card_id})
+    try:
+        return jsonify(_vault_call('POST', '/api/cms/card-remove', {'account_id': account_id, 'card_id': card_id,
+                                                                    'agent': who.get('name')}))
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+
+
 @app.route('/api/personal-info/signin-status', methods=['GET'])
 @portal_or_manager
 def personal_info_signin_status():
@@ -16359,7 +16443,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'agent-list-all-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'secure-cards-2'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

@@ -14386,6 +14386,7 @@ function cuTab(which){
   else {
     const pf = r.profiles || [];
     setTimeout(() => pvSetup(pf.map(p => p.id)), 0);
+    setTimeout(() => scLoad(), 0);
     body.innerHTML = `
       <div class="card" style="padding:16px 18px;margin-bottom:14px;">
         <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
@@ -14405,6 +14406,7 @@ function cuTab(which){
           : '<div class="payhint" style="margin-top:10px;">Nothing saved for this account yet.</div>'}
         <div id="pv-log"></div>
       </div>
+      <div class="card" id="sc-box" style="padding:16px 18px;margin-bottom:14px;display:none;"></div>
       <div class="paygrid" style="margin-top:0;">
       <div class="card" style="padding:16px 18px;">
         <h2 class="payh">Cards on file</h2>
@@ -14528,6 +14530,81 @@ async function pvSignIn(id, btn){
     pvLoadLog();
   }
   delete btn.dataset.busy; btn.textContent = label; pvPaint();
+}
+
+/* ── Cards for websites ─────────────────────────────────────────────────
+   The customer types their card on a texted link; it is kept in the vault and
+   this page only ever sees "Visa •••• 4242". "💳 Use" fills the checkout page
+   open in the incognito window (number, expiry, CVV, name, ZIP — the number and
+   CVV show as dots). A box it misses: right-click it → "ProClick card". */
+async function scLoad(){
+  const box = document.getElementById('sc-box');
+  if(!box || !cuData) return;
+  const aid = cuData.account.id;
+  let r; try{ r = await API.get(`/api/customers/${aid}/secure-cards`); }catch(e){ return; }
+  if(!r.enabled || !cuData || cuData.account.id !== aid) return;
+  const ext = await pvAsk({type: 'sites'});
+  box.style.display = '';
+  const cards = r.cards || [], uses = (r.uses || []).slice(0, 6);
+  box.innerHTML = `
+    <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
+      <h2 class="payh" style="margin:0;">💳 Cards for websites</h2>
+      <span class="payhint" style="margin:0;">Saved in the vault — only the last 4 digits are ever shown here.</span>
+      <button class="btn btn-outline" style="margin-left:auto;font-size:12px;" onclick="scAdd(this)">+ Add card</button>
+    </div>
+    <div id="sc-link"></div>
+    ${r.error ? `<div class="payhint" style="color:var(--red)">${esc(r.error)}</div>` : ''}
+    ${cards.length ? cards.map(c => `<div class="payrow" style="cursor:default">
+        <div class="nm">${esc(c.brand)} •••• ${esc(c.last4)} <span style="font-weight:400;color:var(--text3)">exp ${esc(c.exp)}</span>
+          ${c.expired ? '<span style="color:var(--red);font-size:11px;"> expired</span>' : ''}
+          <div class="mt">added ${cuDate(c.added)}${c.source ? ' by ' + esc(c.source) : ''}${c.last_used ? ' · last used ' + cuDate(c.last_used) : ''}</div></div>
+        <button class="cn-chip" data-sc="${c.id}" ${(!ext || c.expired) ? 'disabled style="opacity:.45"' : ''}
+          title="${!ext ? 'Needs the ProClick Secure Fill extension' : 'Fill this card on the checkout page open in the incognito window'}"
+          onclick="scUse(${c.id}, this)">💳 Use</button>
+        ${portalIsManager ? `<button class="cn-chip" style="color:var(--red);" onclick="scRemove(${c.id}, this)">Remove</button>` : ''}
+      </div>`).join('') : '<div class="payhint" style="margin-top:10px;">No card yet.</div>'}
+    ${uses.length ? `<div class="payhint" style="margin-top:10px;font-weight:600;">Recent uses</div>` + uses.map(u => `<div style="font-size:11.5px;color:var(--text2);margin:3px 0;">
+        ${cuWhen(u.at)} · ${esc(u.agent || '')} · ${esc(u.card)} on <b>${esc(u.host)}</b> — ${esc((u.filled || []).join(', ') || 'nothing filled')}
+        ${(u.manual || []).length ? `<span style="color:var(--yellow)"> · by hand: ${esc(u.manual.join('; '))}</span>` : ''}
+        ${(u.events || []).length ? `<span style="color:var(--red)"> · ${esc(u.events.join('; '))}</span>` : ''}</div>`).join('') : ''}`;
+}
+async function scAdd(btn){
+  if(!cuData) return;
+  const w = window.open('', '_blank');           // opened now, so the browser doesn't block it
+  btn.disabled = true;
+  let r; try{ r = await API.post(`/api/customers/${cuData.account.id}/secure-cards/link`, {send: false, name: cuData.account.name}); }catch(e){ r = {error: e.message}; }
+  btn.disabled = false;
+  if(r.error){ if(w) w.close(); showToast(r.error, true); return; }
+  // the card is typed on the vault's own secure page — it never passes through the CMS
+  if(w) w.location = r.url; else location.href = r.url;
+  showToast('Type the card on the page that opened. It shows up here after you save it — reopen the customer to see it.');
+}
+async function scUse(cardId, btn){
+  if(!cuData) return;
+  btn.disabled = true; const label = btn.textContent; btn.textContent = 'Filling…';
+  const note = t => { let n = btn.parentElement.querySelector('.sc-note');
+    if(!n){ n = document.createElement('div'); n.className = 'sc-note'; n.style.cssText = 'flex-basis:100%;font-size:11.5px;margin-top:4px;'; btn.parentElement.style.flexWrap = 'wrap'; btn.parentElement.appendChild(n); }
+    n.innerHTML = t; };
+  let r; try{ r = await API.post(`/api/customers/${cuData.account.id}/secure-cards/${cardId}/use`, {}); }catch(e){ r = {error: e.message}; }
+  if(r.error){ note('❌ ' + esc(r.error)); btn.disabled = false; btn.textContent = label; return; }
+  const x = await pvAsk({type: 'card', ticket: r.ticket}, 25000);
+  btn.disabled = false; btn.textContent = label;
+  const NAMES = {number: 'number', exp: 'expiry', exp_m: 'month', exp_y: 'year', cvv: 'CVV', name: 'name', zip: 'ZIP'};
+  if(!x) note('❌ The Secure Fill extension did not answer. Is it installed and allowed in Incognito?');
+  else if(x.error) note('❌ ' + esc(x.error));
+  else {
+    const got = (x.filled || []).map(f => NAMES[f.split(' ')[0]] || f);
+    const missing = ['number', 'CVV'].filter(k => !got.includes(k));
+    note((missing.length ? '⚠️ ' : '✅ ') + esc(r.card) + ' on <b>' + esc(x.host) + '</b>: filled ' + esc(got.join(', ') || 'nothing') +
+         (missing.length ? '. Not found: ' + missing.join(', ') + ' — right-click that box → <b>ProClick card</b> (works for 10 minutes).' : ''));
+  }
+  setTimeout(scLoad, 1500);
+}
+async function scRemove(cardId, btn){
+  if(!cuData || !confirm('Remove this card? The customer would need to add it again.')) return;
+  let r; try{ r = await API.post(`/api/customers/${cuData.account.id}/secure-cards/${cardId}/remove`, {}); }catch(e){ r = {error: e.message}; }
+  if(r.error){ showToast(r.error, true); return; }
+  scLoad();
 }
 
 /* The live note under a "Sign in" button: what the sign-in is doing right now,
