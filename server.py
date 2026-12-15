@@ -6580,7 +6580,7 @@ def _setting(key, default=''):
 PORTAL_PAGES = ['live', 'missed', 'customers', 'agent-calls',
                 'agent-list', 'packages', 'company-info',
                 'skin-block', 'my-scores', 'return-pickup']   # everyone
-PORTAL_MANAGER_PAGES = ['cms-settings', 'qa-assign', 'staffing', 'time-report', 'payroll', 'teams', 'clocker']           # managers and admins
+PORTAL_MANAGER_PAGES = ['cms-settings', 'qa-assign', 'staffing', 'time-report', 'payroll', 'teams', 'clocker', 'blocked']           # managers and admins
 PORTAL_ADMIN_PAGES = ['payments', 'sms-numbers']                            # admins only — real money
 # QA reviewers additionally get the monitoring side. They are doing QA work, so
 # they need the same call review tools the QA dashboard has.
@@ -7828,12 +7828,12 @@ def _vault_cfg():
     return (os.getenv('VAULT_URL') or '').rstrip('/'), os.getenv('VAULT_CMS_KEY') or ''
 
 
-def _vault_call(method, path, body=None, params=None):
+def _vault_call(method, path, body=None, params=None, timeout=12):
     import requests as _rq
     url, key = _vault_cfg()
     if not url or not key:
         raise RuntimeError('Secure sign-in is not set up yet (VAULT_URL / VAULT_CMS_KEY).')
-    r = _rq.request(method, url + path, json=body, params=params, timeout=12,
+    r = _rq.request(method, url + path, json=body, params=params, timeout=timeout,
                     headers={'X-CMS-Key': key})
     try:
         j = r.json()
@@ -7917,9 +7917,6 @@ def personal_info_signin(info_id):
         conn.commit(); conn.close()
     except Exception as e:
         return jsonify({'error': 'Could not record the sign-in, so it was not started. ' + str(e)[:120]}), 500
-    if not pw:
-        return jsonify({'error': "Couldn't tell the email and password apart in this saved login (%s). "
-                                 "Sign in by hand for now." % how, 'unreadable': True}), 422
     try:
         verdict = check_credential_view(info['account_id'], info['title'], who)
         if isinstance(verdict, dict) and verdict.get('blocked'):
@@ -7936,8 +7933,160 @@ def personal_info_signin(info_id):
             'account_id': info['account_id'], 'title': info['title'], 'sites': sites,
             'username': user, 'password': pw, 'ref': 'pi:%d' % info_id})
     except Exception as e:
+        if not pw:      # nothing in the CMS text and no password given by phone either
+            return jsonify({'error': "Couldn't tell the email and password apart in this saved login (%s). "
+                                     "Sign in by hand for now." % how, 'unreadable': True}), 422
         return jsonify({'error': str(e)[:200]}), 502
     return jsonify({'ticket': r.get('ticket'), 'sites': sites, 'expires_in': r.get('expires_in', 90)})
+
+
+# ─── PASSWORDS BY PHONE (testing: managers/admins, test numbers only) ─────────
+# "📞 By phone" on a saved login: the customer's call goes to the secure AI line
+# on the phone system (the manager hears hold music), the customer says the
+# password to the AI, it is read back, saved in the vault, and the customer comes
+# back. Sign in then uses it. The phone system only allows the test numbers.
+@app.route('/api/personal-info/<int:info_id>/phone-password', methods=['POST'])
+@portal_manager_only
+def personal_info_phone_password(info_id):
+    import cms_db, json
+    who = _who()
+    try:
+        info = cms_db.personal_info(info_id)
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    ext = ''
+    try:
+        conn = cms_db._connect(); cu = conn.cursor()
+        cu.execute('SELECT TOP 1 LTRIM(RTRIM(Extension)) FROM Employee WHERE Id = %s', (int(who.get('employee_id') or 0),))
+        row = cu.fetchone(); conn.close()
+        ext = (row[0] or '') if row else ''
+    except Exception as e:
+        print('[phone-password] extension lookup failed: ' + str(e)[:160])
+    if not ext:
+        return jsonify({'error': 'Your CMS profile has no phone extension, so your call cannot be found.'}), 400
+    sites = _pi_sites(info['title'])
+    user, _pw, _how = _pi_parse(info['value'])
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute("""INSERT INTO cms_audit (who, employee_id, action, table_name, row_id, before_json, after_json, committed)
+                     VALUES (%s, %s, 'phone_password_request', 'AccountPersonalInfo', %s, NULL, %s, TRUE)""",
+                  (who.get('name'), who.get('employee_id'), info_id,
+                   json.dumps({'account_id': info['account_id'], 'title': info['title'], 'extension': ext,
+                               'ip': request.headers.get('X-Forwarded-For', request.remote_addr)})))
+        conn.commit(); conn.close()
+    except Exception as e:
+        return jsonify({'error': 'Could not record it, so nothing was started. ' + str(e)[:120]}), 500
+    try:
+        r = _vault_call('POST', '/api/cms/phone-pw-request', {
+            'account_id': info['account_id'], 'ref': 'pi:%d' % info_id, 'site': (sites[0] if sites else info['title']),
+            'username': user or '', 'agent': who.get('name'), 'extension': ext}, timeout=40)
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    return jsonify({'request_id': r.get('request_id'), 'account_id': info['account_id']})
+
+
+# ---------------------------------------------------------- blocked callers --
+# The phone system's own list (table blocked_callers on the phone server): a
+# caller on it hears "you have dialed the wrong number" and is hung up on. The
+# CMS cannot reach that database, so the phone server has one small page,
+# blocklist.php, that only reads and changes this list, and only with the key in
+# PHONE_BLOCKLIST_KEY. Managers and admins only. Every change is in cms_audit.
+def _blocklist_call(body=None):
+    url = (os.getenv('PHONE_BLOCKLIST_URL') or 'https://voice.myhellodesk.com/blocklist.php').strip()
+    key = (os.getenv('PHONE_BLOCKLIST_KEY') or '').strip()
+    if not key:
+        raise RuntimeError('PHONE_BLOCKLIST_KEY is not set on the CMS server')
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method='POST' if body is not None else 'GET',
+                                 headers={'X-Key': key, 'Content-Type': 'application/json', 'Accept': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            return json.loads(r.read().decode('utf-8', 'replace') or '{}')
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode('utf-8', 'replace') or '{}').get('error')
+        except Exception:
+            msg = None
+        raise RuntimeError(msg or ('phone server said %s' % e.code))
+
+
+def _blocklist_audit(action, row_id, data):
+    who = _who() or {}
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute("""INSERT INTO cms_audit (who, employee_id, action, table_name, row_id, before_json, after_json, committed)
+                     VALUES (%s, %s, %s, 'blocked_callers', %s, NULL, %s, TRUE)""",
+                  (who.get('name'), who.get('employee_id'), action, row_id, json.dumps(data)))
+        conn.commit(); conn.close()
+    except Exception as e:
+        print('[blocklist] audit: ' + str(e)[:120])
+
+
+@app.route('/api/blocked-callers', methods=['GET'])
+@portal_manager_only
+def blocked_callers_list():
+    try:
+        return jsonify(_blocklist_call())
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+
+
+@app.route('/api/blocked-callers', methods=['POST'])
+@portal_manager_only
+def blocked_callers_add():
+    d = request.json or {}
+    who = (_who() or {}).get('name') or ''
+    try:
+        r = _blocklist_call({'action': 'add', 'phone': d.get('phone') or '', 'note': (d.get('note') or '').strip(),
+                             'account': (d.get('account') or 'ProClick').strip(), 'by': who})
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    _blocklist_audit('block_number', r.get('id'), {'phone': r.get('phone'), 'note': d.get('note') or ''})
+    return jsonify(r)
+
+
+@app.route('/api/blocked-callers/<int:row_id>/note', methods=['POST'])
+@portal_manager_only
+def blocked_callers_note(row_id):
+    d = request.json or {}
+    try:
+        r = _blocklist_call({'action': 'note', 'id': row_id, 'note': (d.get('note') or '').strip(),
+                             'by': (_who() or {}).get('name') or ''})
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    _blocklist_audit('blocked_number_note', row_id, {'note': d.get('note') or ''})
+    return jsonify(r)
+
+
+@app.route('/api/blocked-callers/<int:row_id>/remove', methods=['POST'])
+@portal_manager_only
+def blocked_callers_remove(row_id):
+    try:
+        r = _blocklist_call({'action': 'remove', 'id': row_id, 'by': (_who() or {}).get('name') or ''})
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    _blocklist_audit('unblock_number', row_id, r.get('removed') or {})
+    return jsonify(r)
+
+
+@app.route('/api/personal-info/phone-password-status', methods=['GET'])
+@portal_manager_only
+def personal_info_phone_password_status():
+    try:
+        return jsonify(_vault_call('GET', '/api/cms/phone-pw-status',
+                                   params={'id': request.args.get('id'), 'account_id': request.args.get('account_id')}))
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+
+
+@app.route('/api/customers/<int:account_id>/phone-pws', methods=['GET'])
+@portal_or_manager
+def customer_phone_pws(account_id):
+    """Which saved logins have a password the customer gave by phone (never the password)."""
+    try:
+        return jsonify(_vault_call('GET', '/api/cms/phone-pws', params={'account_id': account_id}))
+    except Exception as e:
+        return jsonify({'refs': {}, 'error': str(e)[:160]})
 
 
 @app.route('/api/customers/<int:account_id>/signin-log', methods=['GET'])
@@ -16443,7 +16592,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'secure-cards-2'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'blocked-numbers-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

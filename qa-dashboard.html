@@ -2065,6 +2065,41 @@ input[type="checkbox"]:focus-visible{ box-shadow:0 0 0 3px rgba(123,108,246,.2);
   </div>
 </div>
 
+<div class="page" id="page-blocked">
+  <div class="topbar">
+    <button class="navtoggle" onclick="toggleNav()" aria-label="Menu">☰</button>
+    <div class="page-title">🚫 Blocked Numbers</div>
+    <div class="topbar-right">
+      <input id="bl-search" class="cms-in" style="width:200px;" placeholder="number or note…" oninput="blRender()">
+      <span id="bl-count" style="font-size:11.5px;color:var(--text3);"></span>
+      <button class="btn btn-outline" onclick="blLoad()">Refresh</button>
+    </div>
+  </div>
+  <div style="padding:18px 26px 44px;">
+    <div class="payhint" style="margin-bottom:14px;">
+      Callers on this list hear "you have dialed the wrong number" and are hung up on. It works the moment you add
+      a number. The phone system checks the number only, so a number here is blocked on every line, not just one company.
+    </div>
+    <div class="card" style="padding:16px 18px;margin-bottom:14px;">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <div style="font-size:14px;font-weight:650;margin-right:6px;">Block a number</div>
+        <input id="bl-phone" class="cms-in" style="width:170px;" placeholder="phone number"
+               onkeydown="if(event.key==='Enter')blAdd()">
+        <input id="bl-note" class="cms-in" style="flex:1;min-width:220px;" placeholder="note — who asked, why"
+               onkeydown="if(event.key==='Enter')blAdd()">
+        <button class="btn btn-primary" style="font-size:12px;" onclick="blAdd()">Block</button>
+      </div>
+      <div id="bl-msg" style="font-size:12px;margin-top:8px;"></div>
+    </div>
+    <div class="card" style="padding:0;">
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Number</th><th>Note</th><th>For</th><th style="width:170px;"></th></tr></thead>
+        <tbody id="bl-body"><tr><td colspan="4" style="color:var(--text3);">Loading…</td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+</div>
+
 <div class="page" id="page-sms-numbers">
   <div class="topbar">
     <button class="navtoggle" onclick="toggleNav()" aria-label="Menu">☰</button>
@@ -6990,6 +7025,7 @@ function portalApply(name, isManager){
     'agent-calls':  ['🎧', 'Agents & Calls'],
     'missed':       ['📵', 'Missed Calls'],
     'sms-numbers':  ['💬', 'SMS Numbers'],
+    'blocked':      ['🚫', 'Blocked Numbers'],
     'skin-block':   ['🫥', 'Skin Block'],
     'staffing':     ['📊', 'Staffing'],
     'teams':        ['👥', 'Team Leaders'],
@@ -7028,7 +7064,7 @@ function portalApply(name, isManager){
                   'return-pickup', 'skin-block']],
     ['Pay',      ['time-report', 'payroll', 'payments']],
     ['Quality',  ['reviews', 'my-scores', 'calls', 'human-review', 'call-notes', 'notes', 'analytics']],
-    ['Admin',    [...(isManager ? ['agent-list'] : []), 'clocker', 'teams', 'cms-settings', 'qa-assign', 'sms-numbers']],
+    ['Admin',    [...(isManager ? ['agent-list'] : []), 'clocker', 'teams', 'cms-settings', 'qa-assign', 'sms-numbers', 'blocked']],
   ];
   // real links, so right-click → "Open in new tab" (and Ctrl/middle click)
   // open that page in a new tab; a plain click still switches in place
@@ -8202,6 +8238,85 @@ async function snPlanApply(key){
   }catch(e){ snSay(key, 'Failed: ' + e.message, 'var(--red)'); }
 }
 
+/* ---- Blocked Numbers (managers and admins): the phone system's blocked-callers list ---- */
+let BL_ROWS = [];
+const blEsc = v => String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+function blPretty(p){
+  const d = String(p||'').replace(/\D/g,'');
+  const t = d.length===11 && d[0]==='1' ? d.slice(1) : d;
+  return t.length===10 ? '('+t.slice(0,3)+') '+t.slice(3,6)+'-'+t.slice(6) : p;
+}
+function blMsg(t, bad){ const el=document.getElementById('bl-msg'); if(el){ el.textContent=t||''; el.style.color=bad?'var(--red,#c0392b)':'var(--green,#1e8449)'; } }
+async function blLoad(){
+  const body = document.getElementById('bl-body'); if(!body) return;
+  try{
+    const r = await API.get('/api/blocked-callers');
+    if(r && r.error) throw new Error(r.error);
+    BL_ROWS = (r && r.rows) || [];
+    const n = document.getElementById('bl-note'); if(n && r.note_max) n.maxLength = r.note_max;
+    blRender();
+  }catch(e){
+    body.innerHTML = '<tr><td colspan="4" style="color:var(--red,#c0392b);">Could not load the list: '+blEsc(e.message||e)+'</td></tr>';
+  }
+}
+function blRender(){
+  const body = document.getElementById('bl-body'); if(!body) return;
+  const q = (document.getElementById('bl-search')||{}).value||'';
+  const qd = q.replace(/\D/g,''), ql = q.toLowerCase().trim();
+  const rows = BL_ROWS.filter(r => !ql || (qd && String(r.phone).includes(qd)) || String(r.info||'').toLowerCase().includes(ql)
+                                   || String(r.account||'').toLowerCase().includes(ql));
+  const c = document.getElementById('bl-count'); if(c) c.textContent = BL_ROWS.length + ' blocked';
+  body.innerHTML = rows.length ? rows.map(r => `<tr>
+      <td style="white-space:nowrap;font-weight:600;">${blEsc(blPretty(r.phone))}</td>
+      <td id="bl-note-${r.id}">${blEsc(r.info||'')||'<span style="color:var(--text3)">—</span>'}</td>
+      <td style="color:var(--text3);">${blEsc(r.account||'')}</td>
+      <td style="text-align:right;white-space:nowrap;">
+        <button class="btn btn-outline" style="font-size:11.5px;" onclick="blEditNote(${r.id})">Edit note</button>
+        <button class="btn btn-outline" style="font-size:11.5px;" onclick="blRemove(${r.id})">Unblock</button>
+      </td></tr>`).join('')
+    : '<tr><td colspan="4" style="color:var(--text3);">'+(BL_ROWS.length?'Nothing matches.':'No blocked numbers.')+'</td></tr>';
+}
+async function blAdd(){
+  const p = document.getElementById('bl-phone'), n = document.getElementById('bl-note');
+  const phone = (p.value||'').trim(), note = (n.value||'').trim();
+  if(phone.replace(/\D/g,'').length < 7){ blMsg('Type the phone number first.', true); return; }
+  if(!note){ blMsg('Add a short note — who asked and why — so others know later.', true); return; }
+  blMsg('Blocking…');
+  try{
+    const r = await API.post('/api/blocked-callers', {phone, note});
+    if(r && r.error) throw new Error(r.error);
+    p.value=''; n.value='';
+    blMsg('Blocked '+blPretty(r.phone)+'. It works from the next call.');
+    blLoad();
+  }catch(e){ blMsg(String(e.message||e), true); }
+}
+function blEditNote(id){
+  const r = BL_ROWS.find(x => x.id===id); if(!r) return;
+  const cell = document.getElementById('bl-note-'+id); if(!cell) return;
+  cell.innerHTML = `<div style="display:flex;gap:6px;"><input id="bl-ed-${id}" class="cms-in" style="flex:1;min-width:180px;" value="${blEsc(r.info||'')}"
+     onkeydown="if(event.key==='Enter')blSaveNote(${id});if(event.key==='Escape')blRender()">
+     <button class="btn btn-primary" style="font-size:11.5px;" onclick="blSaveNote(${id})">Save</button>
+     <button class="btn btn-outline" style="font-size:11.5px;" onclick="blRender()">Cancel</button></div>`;
+  const i = document.getElementById('bl-ed-'+id); if(i){ i.focus(); i.select(); }
+}
+async function blSaveNote(id){
+  const i = document.getElementById('bl-ed-'+id); if(!i) return;
+  try{
+    const r = await API.post('/api/blocked-callers/'+id+'/note', {note: i.value.trim()});
+    if(r && r.error) throw new Error(r.error);
+    blMsg('Note saved.'); blLoad();
+  }catch(e){ blMsg(String(e.message||e), true); }
+}
+async function blRemove(id){
+  const r = BL_ROWS.find(x => x.id===id); if(!r) return;
+  if(!confirm('Unblock '+blPretty(r.phone)+'?\n\n'+(r.info||'')+'\n\nThey will be able to call again right away.')) return;
+  try{
+    const x = await API.post('/api/blocked-callers/'+id+'/remove', {});
+    if(x && x.error) throw new Error(x.error);
+    blMsg('Unblocked '+blPretty(r.phone)+'.'); blLoad();
+  }catch(e){ blMsg(String(e.message||e), true); }
+}
+
 async function loadSmsNumbers(){
   snLoadHealth();
   const box = document.getElementById('sn-body');
@@ -8734,6 +8849,7 @@ function showPage(id){
   if(id==='missed') loadMissed();
   if(id==='teams') loadTeams();
   if(id==='sms-numbers'){ loadSmsNumbers(); slogLoad(); }
+  if(id==='blocked') blLoad();
   if(id==='skin-block') sbOpen();
   if(id==='staffing') loadStaffing();
   if(id==='qa-assign') loadQaAssign();
@@ -14397,7 +14513,9 @@ function cuTab(which){
         <div id="pi-add"></div>
         ${pf.length ? pf.map(p=>`<div class="payrow" style="cursor:default">
             <div class="nm">${esc(p.title)}<div class="mt">added ${cuDate(p.added)}${p.by?' by '+esc(p.by):''}${p.changed?' · changed '+cuDate(p.changed):''}</div></div>
+            <span class="pvph" data-pi="${p.id}" style="display:none;font-size:11px;color:var(--green);" title="The customer said this password to the secure AI line — nobody at ProClick has heard or seen it. Sign in uses it.">📞 given by phone</span>
             <button class="cn-chip pv-btn" data-pi="${p.id}" data-title="${esc(p.title)}" style="display:none;font-size:11px;" onclick="pvSignIn(${p.id}, this)">🔒 Sign in</button>
+            ${(portalIsManager || portalIsAdmin) ? `<button class="cn-chip" data-pi="${p.id}" style="font-size:11px;" title="While you are on the call with this customer: their call goes to the secure AI line, they say the password to the AI (you hear hold music), then they come back to you. Testing: only works for the test numbers." onclick="pvPhone(${p.id}, this)">📞 By phone</button>` : ''}
             <button class="cn-chip" onclick="piOpen(${p.id})">Show</button>
             ${portalIsManager ? `<button class="cn-chip" style="color:var(--red);" data-title="${esc(p.title)}"
                title="Delete this saved login (managers and admins)" onclick="piDelete(${p.id}, this)">Delete</button>` : ''}
@@ -14510,6 +14628,36 @@ async function pvSetup(ids){
   await pvRefreshHosts();
   clearInterval(pvTimer); pvTimer = setInterval(pvRefreshHosts, 3000);
   pvLoadLog();
+  pvPhoneBadges();
+}
+/* ── Passwords by phone (testing) ─────────────────────────────────────────
+   "📞 By phone": the customer's call goes to the secure AI line, they say the
+   password to the AI (the manager hears hold music), it is read back and saved
+   in the vault, and the customer comes back. Sign in then uses it. */
+async function pvPhoneBadges(){
+  if(!cuData) return;
+  let r; try{ r = await API.get(`/api/customers/${cuData.account.id}/phone-pws`); }catch(e){ return; }
+  const refs = (r && r.refs) || {};
+  document.querySelectorAll('.pvph').forEach(el => { el.style.display = refs['pi:' + el.dataset.pi] ? '' : 'none'; });
+}
+async function pvPhone(id, btn){
+  if(!confirm('You must be on the phone with this customer right now.\n\nTheir call goes to the secure AI line: they tell the AI the password (you hear hold music and nothing else), then they come back to you.\n\nGo ahead?')) return;
+  btn.disabled = true; const label = btn.textContent; btn.textContent = 'Moving the call…';
+  let r; try{ r = await API.post(`/api/personal-info/${id}/phone-password`, {}); }catch(e){ r = {error: e.message}; }
+  if(r.error){ pvNote(btn, 'bad', r.error); btn.disabled = false; btn.textContent = label; return; }
+  pvNote(btn, 'run', 'The customer is on the secure AI line telling it the password — you will hear them again when it is done.');
+  btn.textContent = 'With the AI…';
+  const until = Date.now() + 16 * 60 * 1000;
+  let st = {};
+  while(Date.now() < until){
+    await new Promise(res => setTimeout(res, 2500));
+    try{ st = await API.get(`/api/personal-info/phone-password-status?id=${r.request_id}&account_id=${r.account_id}`); }catch(e){ continue; }
+    if(st.status === 'saved'){ pvNote(btn, 'ok', 'Password saved by phone (' + (st.note || '') + '). Nobody heard it. 🔒 Sign in will use it.'); break; }
+    if(st.status === 'failed'){ pvNote(btn, 'bad', 'Not saved: ' + (st.note || 'the AI could not get it') + '. Nothing was changed.'); break; }
+    if(st.status === 'expired'){ pvNote(btn, 'bad', 'Timed out — nothing was saved.'); break; }
+  }
+  btn.disabled = false; btn.textContent = label;
+  pvPhoneBadges();
 }
 async function pvSignIn(id, btn){
   const sites = pvSites[id] || [];
