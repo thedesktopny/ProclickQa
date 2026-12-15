@@ -7737,6 +7737,20 @@ _PI_PASS_LABEL = r'(?:pass\s*word|passwd|password|pass|pwd|pw|pword|passcode|p/w
 _PI_USER_LABEL = r'(?:e-?mail(?:\s*address)?|user\s*name|username|user|login|log\s*in|id|account|phone|number|mobile)'
 
 
+def _pi_user_only(text):
+    """The email or user name in a note that has no password in it (a login
+    added by phone: "Email: maria@gmail.com"). One clear value or None."""
+    import re as _re
+    raw = (text or '').replace('\r', '\n')
+    emails = {e.lower() for e in _re.findall(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}', raw)}
+    if len(emails) == 1:
+        return _re.findall(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}', raw)[0]
+    if emails:
+        return None
+    m = _re.search(r'(?im)^\s*(?:user ?name|username|user|login)\s*[:=]\s*(\S+)\s*$', raw)
+    return m.group(1) if m else None
+
+
 def _pi_parse(text):
     """The email/username and password in a Personal Info note, or the reason it
     can't be told apart. Notes are free text typed by agents, so only clear
@@ -7851,16 +7865,21 @@ def personal_info_sites():
     "Sign in" only when that website is open in the agent's browser."""
     import cms_db
     ids = [int(x) for x in (request.json or {}).get('ids', [])[:300] if str(x).isdigit()]
-    out = {}
+    out, nopw = {}, []
     if ids:
         conn = cms_db._connect(); cu = conn.cursor()
         try:
-            cu.execute('SELECT Id, Title FROM AccountPersonalInfo WHERE Id IN (%s)' % ','.join(str(i) for i in ids))
-            for i, t in cu.fetchall():
+            cu.execute('SELECT Id, Title, Description FROM AccountPersonalInfo WHERE Id IN (%s)' % ','.join(str(i) for i in ids))
+            for i, t, dsc in cu.fetchall():
                 out[str(int(i))] = _pi_sites(t)
+                try:
+                    if not _pi_parse(cms_db.vault.decrypt(dsc or ''))[1]:
+                        nopw.append(int(i))
+                except Exception:
+                    pass
         finally:
             conn.close()
-    return jsonify({'sites': out, 'enabled': all(_vault_cfg())})
+    return jsonify({'sites': out, 'nopw': nopw, 'enabled': all(_vault_cfg())})
 
 
 @app.route('/api/personal-info/site-name', methods=['POST'])
@@ -7905,6 +7924,8 @@ def personal_info_signin(info_id):
     if not sites:
         return jsonify({'error': "Don't know which website \"%s\" is — sign in by hand for now." % info['title'][:40]}), 400
     user, pw, how = _pi_parse(info['value'])
+    if not pw and not user:
+        user = _pi_user_only(info['value'])
     try:
         conn = get_db(); c = conn.cursor()
         c.execute("""INSERT INTO cms_audit
@@ -7966,6 +7987,8 @@ def personal_info_phone_password(info_id):
         return jsonify({'error': 'Your CMS profile has no phone extension, so your call cannot be found.'}), 400
     sites = _pi_sites(info['title'])
     user, _pw, _how = _pi_parse(info['value'])
+    if not user:
+        user = _pi_user_only(info['value'])
     try:
         conn = get_db(); c = conn.cursor()
         c.execute("""INSERT INTO cms_audit (who, employee_id, action, table_name, row_id, before_json, after_json, committed)
@@ -7983,6 +8006,41 @@ def personal_info_phone_password(info_id):
     except Exception as e:
         return jsonify({'error': str(e)[:200]}), 400
     return jsonify({'request_id': r.get('request_id'), 'account_id': info['account_id']})
+
+
+@app.route('/api/customers/<int:account_id>/phone-login', methods=['POST'])
+@portal_manager_only
+def personal_info_add_by_phone(account_id):
+    """"📞 Add by phone": the manager types the website and the email / user name,
+    the customer says the password to the secure AI line. The saved login is
+    added first (no password in it — the vault keeps that), then the call is
+    moved. If the call can't be moved, the new login is taken off again."""
+    import re as _re, cms_write
+    d = request.json or {}
+    site = (d.get('site') or '').strip()
+    user = (d.get('user') or '').strip()
+    if not site or not user:
+        return jsonify({'error': 'Type the website and the email or user name.'}), 400
+    if len(site) > 120 or len(user) > 200 or _re.search(r'\s', user):
+        return jsonify({'error': 'That email or user name does not look right.'}), 400
+    label = 'Email' if '@' in user else 'User name'
+    value = '%s: %s\n(password given by phone - kept in the vault, nobody saw it)' % (label, user)
+    try:
+        r = cms_write.add_personal_info(account_id, site, value, _who())
+        info_id = int(r.get('row_id'))
+    except Exception as e:
+        return jsonify({'error': 'Could not add the login: ' + str(e)[:160]}), 400
+    resp = personal_info_phone_password(info_id)
+    code = resp[1] if isinstance(resp, tuple) else 200
+    body = (resp[0] if isinstance(resp, tuple) else resp).get_json() or {}
+    if code != 200 or body.get('error'):
+        try:
+            cms_write.delete_personal_info(info_id, _who())
+        except Exception as e:
+            print('[phone-login] could not remove the new login %s: %s' % (info_id, str(e)[:120]))
+        return jsonify({'error': body.get('error') or 'Could not start the call.'}), code if code != 200 else 400
+    body['info_id'] = info_id
+    return jsonify(body)
 
 
 # ---------------------------------------------------------- blocked callers --
@@ -16592,7 +16650,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'blocked-numbers-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'phone-login-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
