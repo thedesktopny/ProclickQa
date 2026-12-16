@@ -14560,16 +14560,20 @@ function cuTab(which){
    page only ever gets a one-time ticket. */
 let pvSites = {}, pvOpenHosts = [], pvHasExt = false, pvTimer = null, pvReqN = 0, pvNoPw = new Set();
 const pvPending = {};
+// An empty answer comes from an old copy of the extension that an update cut off: wait for the
+// answer of the new copy (the extension puts itself back into this page after an update).
+const pvSawEmpty = {};
 window.addEventListener('message', e => {
   if(e.source !== window || !e.data || !e.data.pvRes) return;
-  const cb = pvPending[e.data.id]; if(cb){ delete pvPending[e.data.id]; cb(e.data); }
+  if(Object.keys(e.data).every(k => k === 'pvRes' || k === 'id')){ pvSawEmpty[e.data.id] = 1; return; }
+  const cb = pvPending[e.data.id]; if(cb){ delete pvPending[e.data.id]; delete pvSawEmpty[e.data.id]; cb(e.data); }
 });
 function pvAsk(msg, ms){
   return new Promise(res => {
     const id = 'pv' + (++pvReqN);
     pvPending[id] = res;
     window.postMessage(Object.assign({pvReq: true, id}, msg), location.origin);
-    setTimeout(() => { if(pvPending[id]){ delete pvPending[id]; res(null); } }, ms || 1500);
+    setTimeout(() => { if(pvPending[id]){ delete pvPending[id]; const cut = pvSawEmpty[id]; delete pvSawEmpty[id]; res(cut ? {} : null); } }, ms || 1500);
   });
 }
 function pvMatch(sites){
@@ -14589,22 +14593,26 @@ function pvPaint(){
                                 : 'The website for "' + (b.dataset.title || '') + '" is not known yet — ask a manager to press "Set website"';
       return;
     }
-    if(b.textContent !== '🔒 Sign in' && !b.dataset.busy) b.textContent = '🔒 Sign in';
+    if(b.textContent !== '🔒 Sign in' && !b.dataset.busy && !pvStale) b.textContent = '🔒 Sign in';
     const m = pvMatch(sites);
     if(b.dataset.busy) return;
     b.disabled = !m;
     b.style.opacity = m ? '1' : '.45';
+    if(pvStale){ b.disabled = true; b.style.opacity = '.45'; b.textContent = '🔒 Press F5';
+      b.title = 'ProClick Secure Fill was just updated — press F5 to refresh this page, then Sign in works again'; return; }
     b.title = !pvIncog ? 'Turn on "Allow in Incognito" for ProClick Secure Fill (chrome://extensions → Details)'
             : m ? 'Sign in on ' + m + ' — the password is filled in without being shown'
                 : 'Open ' + sites[0] + ' in the incognito (customer) window first';
   });
 }
-let pvIncog = true;
+let pvIncog = true, pvStale = false;
 async function pvRefreshHosts(){
   if(!document.querySelector('.pv-btn')){ clearInterval(pvTimer); pvTimer = null; return; }
   if(document.hidden) return;
   const r = await pvAsk({type: 'sites'});
   pvHasExt = !!r; pvOpenHosts = (r && r.hosts) || []; pvIncog = !r || r.incognito !== false;
+  // the extension updated itself while this page was open: the page can't reach it until it is refreshed
+  pvStale = !!r && !Array.isArray(r.hosts);
   pvPaint();
 }
 async function pvSetSite(btn){
