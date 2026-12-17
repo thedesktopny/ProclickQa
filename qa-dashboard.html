@@ -14791,7 +14791,7 @@ async function scUse(cardId, btn){
   if(r.error){ note('❌ ' + esc(r.error)); btn.disabled = false; btn.textContent = label; return; }
   const x = await pvAsk({type: 'card', ticket: r.ticket}, 25000);
   btn.disabled = false; btn.textContent = label;
-  const NAMES = {number: 'number', exp: 'expiry', exp_m: 'month', exp_y: 'year', cvv: 'CVV', name: 'name', zip: 'ZIP'};
+  const NAMES = {number: 'number', exp: 'expiry', exp_m: 'month', exp_y: 'year', cvv: 'CVV', name: 'name', first: 'first name', last: 'last name', zip: 'ZIP'};
   let msg;
   if(!x) msg = '❌ The Secure Fill extension did not answer. Is it installed, and allowed in Incognito (chrome://extensions → ProClick Secure Fill → Details)?';
   else if(x.error) msg = '❌ ' + esc(x.error);
