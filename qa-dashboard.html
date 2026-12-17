@@ -14755,7 +14755,7 @@ async function scLoad(){
     </div>
     <div id="sc-link"></div>
     ${r.error ? `<div class="payhint" style="color:var(--red)">${esc(r.error)}</div>` : ''}
-    ${cards.length ? cards.map(c => `<div class="payrow" style="cursor:default">
+    ${cards.length ? cards.map(c => `<div class="payrow" style="cursor:default;flex-wrap:wrap;">
         <div class="nm">${esc(c.brand)} •••• ${esc(c.last4)} <span style="font-weight:400;color:var(--text3)">exp ${esc(c.exp)}</span>
           ${c.expired ? '<span style="color:var(--red);font-size:11px;"> expired</span>' : ''}
           <div class="mt">added ${cuDate(c.added)}${c.source ? ' by ' + esc(c.source) : ''}${c.last_used ? ' · last used ' + cuDate(c.last_used) : ''}</div></div>
@@ -14763,6 +14763,7 @@ async function scLoad(){
           title="${!ext ? 'Needs the ProClick Secure Fill extension' : 'Fill this card on the checkout page open in the incognito window'}"
           onclick="scUse(${c.id}, this)">💳 Use</button>
         ${portalIsManager ? `<button class="cn-chip" style="color:var(--red);" onclick="scRemove(${c.id}, this)">Remove</button>` : ''}
+        ${scNotes[c.id] ? `<div class="sc-note" style="flex-basis:100%;font-size:11.5px;margin-top:4px;">${scNotes[c.id]}</div>` : ''}
       </div>`).join('') : '<div class="payhint" style="margin-top:10px;">No card yet.</div>'}
     ${uses.length ? `<div class="payhint" style="margin-top:10px;font-weight:600;">Recent uses</div>` + uses.map(u => `<div style="font-size:11.5px;color:var(--text2);margin:3px 0;">
         ${cuWhen(u.at)} · ${esc(u.agent || '')} · ${esc(u.card)} on <b>${esc(u.host)}</b> — ${esc((u.filled || []).join(', ') || 'nothing filled')}
@@ -14791,16 +14792,23 @@ async function scUse(cardId, btn){
   const x = await pvAsk({type: 'card', ticket: r.ticket}, 25000);
   btn.disabled = false; btn.textContent = label;
   const NAMES = {number: 'number', exp: 'expiry', exp_m: 'month', exp_y: 'year', cvv: 'CVV', name: 'name', zip: 'ZIP'};
-  if(!x) note('❌ The Secure Fill extension did not answer. Is it installed and allowed in Incognito?');
-  else if(x.error) note('❌ ' + esc(x.error));
+  let msg;
+  if(!x) msg = '❌ The Secure Fill extension did not answer. Is it installed, and allowed in Incognito (chrome://extensions → ProClick Secure Fill → Details)?';
+  else if(x.error) msg = '❌ ' + esc(x.error);
+  else if(!x.host && !x.filled) msg = '❌ The Secure Fill extension on this computer is an old version that cannot fill cards yet. ' +
+       'It updates by itself within a few hours — to update now: open <b>chrome://extensions</b>, turn on <b>Developer mode</b> (top right), press <b>Update</b>, then press F5 here.';
   else {
     const got = (x.filled || []).map(f => NAMES[f.split(' ')[0]] || f);
     const missing = ['number', 'CVV'].filter(k => !got.includes(k));
-    note((missing.length ? '⚠️ ' : '✅ ') + esc(r.card) + ' on <b>' + esc(x.host) + '</b>: filled ' + esc(got.join(', ') || 'nothing') +
-         (missing.length ? '. Not found: ' + missing.join(', ') + ' — right-click that box → <b>ProClick card</b> (works for 10 minutes).' : ''));
+    msg = (got.length ? (missing.length ? '⚠️ ' : '✅ ') : '❌ ') + esc(r.card) + ' on <b>' + esc(x.host || 'the incognito page') + '</b>: ' +
+         (got.length ? 'filled ' + esc(got.join(', ')) : 'no card boxes found on that page — open the page where you type the card, then press Use again') +
+         (got.length && missing.length ? '. Not found: ' + missing.join(', ') + ' — right-click that box → <b>ProClick card</b> (works for 10 minutes).' : '');
   }
+  scNotes[cardId] = msg;            // kept, so the refresh of the cards box below does not wipe it
+  note(msg);
   setTimeout(scLoad, 1500);
 }
+const scNotes = {};
 async function scRemove(cardId, btn){
   if(!cuData || !confirm('Remove this card? The customer would need to add it again.')) return;
   let r; try{ r = await API.post(`/api/customers/${cuData.account.id}/secure-cards/${cardId}/remove`, {}); }catch(e){ r = {error: e.message}; }
