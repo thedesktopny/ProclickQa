@@ -6581,7 +6581,7 @@ PORTAL_PAGES = ['live', 'missed', 'customers', 'agent-calls',
                 'agent-list', 'packages', 'company-info',
                 'skin-block', 'my-scores', 'return-pickup']   # everyone
 PORTAL_MANAGER_PAGES = ['cms-settings', 'qa-assign', 'staffing', 'time-report', 'payroll', 'teams', 'clocker', 'blocked']           # managers and admins
-PORTAL_ADMIN_PAGES = ['payments', 'sms-numbers']                            # admins only — real money
+PORTAL_ADMIN_PAGES = ['payments', 'sms-numbers', 'problems']                            # admins only — real money
 # QA reviewers additionally get the monitoring side. They are doing QA work, so
 # they need the same call review tools the QA dashboard has.
 PORTAL_QA_PAGES = ['calls', 'human-review', 'call-notes', 'notes', 'analytics']
@@ -8389,11 +8389,273 @@ def personal_info_edit(info_id):
     return _sms_call(cms_write.edit_personal_info, info_id, d.get('title'), d.get('value'), _who())
 
 
+# ------------------------------------------------- logins with the password in the vault --
+# New logins are saved in separate fields: the website and the email / user name go in the
+# CMS (agents see them), the password goes only to the vault (encrypted; Sign in uses it,
+# Show never shows it). Old logins stay as they are.
+def _login_note(user, note=''):
+    label = 'Email' if '@' in user else 'User name'
+    out = '%s: %s\n(password saved in the vault - nobody can see it)' % (label, user)
+    return out + ('\nNote: ' + note if note else '')
+
+
+@app.route('/api/customers/<int:account_id>/login', methods=['POST'])
+@portal_or_manager
+def personal_info_add_login(account_id):
+    import re as _re, cms_write
+    d = request.json or {}
+    site = (d.get('site') or '').strip()
+    user = (d.get('user') or '').strip()
+    pw = d.get('password') or ''
+    note = ' '.join((d.get('note') or '').split())[:300]
+    if not site or not user or not pw:
+        return jsonify({'error': 'Type the website, the email or user name, and the password.'}), 400
+    if len(site) > 120 or len(user) > 200 or _re.search(r'\s', user) or len(pw) > 200:
+        return jsonify({'error': 'That email / user name or password does not look right.'}), 400
+    who = _who() or {}
+    try:
+        r = cms_write.add_personal_info(account_id, site, _login_note(user, note), who)
+        info_id = int(r.get('row_id'))
+    except Exception as e:
+        return jsonify({'error': 'Could not add the login: ' + str(e)[:160]}), 400
+    try:
+        _vault_call('POST', '/api/cms/login-password', {'account_id': account_id, 'ref': 'pi:%d' % info_id,
+                    'password': pw, 'site': site, 'agent': who.get('name')})
+    except Exception as e:
+        try:
+            cms_write.delete_personal_info(info_id, who)
+        except Exception:
+            pass
+        return jsonify({'error': 'The password could not be saved in the vault, so the login was not added: ' + str(e)[:160]}), 400
+    return jsonify({'ok': True, 'info_id': info_id})
+
+
+@app.route('/api/personal-info/<int:info_id>/password', methods=['POST'])
+@portal_or_manager
+def personal_info_set_password(info_id):
+    """A new password for a saved login (it changed, or the login had none): into the vault only."""
+    import cms_db
+    pw = (request.json or {}).get('password') or ''
+    if not pw or len(pw) > 200:
+        return jsonify({'error': 'Type the new password.'}), 400
+    info = cms_db.personal_info(info_id)
+    if not info:
+        return jsonify({'error': 'That saved login is gone.'}), 404
+    who = _who() or {}
+    try:
+        _vault_call('POST', '/api/cms/login-password', {'account_id': info['account_id'], 'ref': 'pi:%d' % info_id,
+                    'password': pw, 'site': info.get('title') or '', 'agent': who.get('name')})
+    except Exception as e:
+        return jsonify({'error': 'Not saved: ' + str(e)[:160]}), 400
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute("""INSERT INTO cms_audit (who, employee_id, action, table_name, row_id, before_json, after_json, committed)
+                     VALUES (%s, %s, 'login_password_set', 'AccountPersonalInfo', %s, NULL, %s, TRUE)""",
+                  (who.get('name'), who.get('employee_id'), info_id, json.dumps({'length': len(pw)})))
+        conn.commit(); conn.close()
+    except Exception as e:
+        print('[login-pw] audit: ' + str(e)[:120])
+    return jsonify({'ok': True})
+
+
+# ------------------------------------------------------------- report a problem --
+# "⚠ Report a problem" on every page: an agent picks what it is about, writes what
+# happened, adds screenshots and says when. Admins see them all on "Problem Reports"
+# (who, exact time, the page they were on) and mark them fixed. Screenshots stay in
+# our own database (they can show customer details), and only admins can open them.
+PR_CATEGORIES = ['Login / Sign in', 'Cards', 'Skin Block', 'Packaging form', 'Text messages', 'General']
+_PR_READY = {'ok': False}
+
+
+def _pr_tables():
+    if _PR_READY['ok']:
+        return
+    conn = get_db(); c = conn.cursor()
+    c.execute('''CREATE TABLE IF NOT EXISTS problem_reports (
+        id SERIAL PRIMARY KEY, at TIMESTAMPTZ DEFAULT NOW(), who TEXT, employee_id INTEGER, category TEXT,
+        text TEXT, happened TEXT, page TEXT, browser TEXT, status TEXT DEFAULT 'open',
+        fixed_by TEXT, fixed_at TIMESTAMPTZ, admin_note TEXT)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS problem_report_files (
+        id SERIAL PRIMARY KEY, report_id INTEGER, name TEXT, mime TEXT, data BYTEA)''')
+    conn.commit(); conn.close()
+    _PR_READY['ok'] = True
+
+
+@app.route('/api/problem-reports', methods=['POST'])
+@portal_or_manager
+def problem_report_add():
+    import base64 as _b64
+    d = request.json or {}
+    cat = d.get('category') if d.get('category') in PR_CATEGORIES else 'General'
+    text = (d.get('text') or '').strip()[:4000]
+    if len(text) < 5:
+        return jsonify({'error': 'Write what happened (a few words at least).'}), 400
+    files = []
+    for f in (d.get('files') or [])[:6]:
+        mime = str(f.get('mime') or '')
+        if not mime.startswith('image/'):
+            continue
+        try:
+            raw = _b64.b64decode(str(f.get('data') or '').split(',')[-1])
+        except Exception:
+            continue
+        if len(raw) > 6 * 1024 * 1024:
+            return jsonify({'error': 'A screenshot is too big (over 6 MB).'}), 400
+        files.append((str(f.get('name') or 'screenshot.png')[:120], mime[:40], raw))
+    who = _who() or {}
+    try:
+        _pr_tables()
+        conn = get_db(); c = conn.cursor()
+        c.execute('''INSERT INTO problem_reports (who, employee_id, category, text, happened, page, browser)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id''',
+                  (who.get('name'), who.get('employee_id'), cat, text, str(d.get('happened') or 'just now')[:80],
+                   str(d.get('page') or '')[:80], request.headers.get('User-Agent', '')[:200]))
+        rid = c.fetchone()[0]
+        for name, mime, raw in files:
+            c.execute('INSERT INTO problem_report_files (report_id, name, mime, data) VALUES (%s,%s,%s,%s)',
+                      (rid, name, mime, psycopg2.Binary(raw)))
+        conn.commit(); conn.close()
+    except Exception as e:
+        return jsonify({'error': 'Could not send it: ' + str(e)[:160]}), 500
+    return jsonify({'ok': True, 'id': rid})
+
+
+@app.route('/api/problem-reports', methods=['GET'])
+@portal_admin_only
+def problem_report_list():
+    st = request.args.get('status') or 'open'
+    _pr_tables()
+    conn = get_db(); c = conn.cursor()
+    c.execute('''SELECT r.id, r.at, r.who, r.category, r.text, r.happened, r.page, r.browser, r.status, r.fixed_by,
+                        r.fixed_at, r.admin_note,
+                        COALESCE((SELECT json_agg(f.id ORDER BY f.id) FROM problem_report_files f WHERE f.report_id = r.id), '[]')
+                 FROM problem_reports r WHERE (%s = 'all' OR r.status = %s) ORDER BY r.id DESC LIMIT 300''', (st, st))
+    rows = c.fetchall()
+    c.execute("SELECT COUNT(*) FROM problem_reports WHERE status = 'open'")
+    n_open = c.fetchone()[0]
+    conn.close()
+    out = [{'id': r[0], 'at': r[1].isoformat() if r[1] else None, 'who': r[2], 'category': r[3], 'text': r[4],
+            'happened': r[5], 'page': r[6], 'browser': r[7], 'status': r[8], 'fixed_by': r[9],
+            'fixed_at': r[10].isoformat() if r[10] else None, 'note': r[11],
+            'files': r[12] if isinstance(r[12], list) else json.loads(r[12] or '[]')} for r in rows]
+    return jsonify({'reports': out, 'open': n_open, 'categories': PR_CATEGORIES})
+
+
+@app.route('/api/problem-reports/file/<int:file_id>')
+@portal_admin_only
+def problem_report_file(file_id):
+    _pr_tables()
+    conn = get_db(); c = conn.cursor()
+    c.execute('SELECT mime, data FROM problem_report_files WHERE id = %s', (file_id,))
+    r = c.fetchone(); conn.close()
+    if not r:
+        return '', 404
+    resp = make_response(bytes(r[1]))
+    resp.headers['Content-Type'] = r[0] or 'image/png'
+    resp.headers['Cache-Control'] = 'private, no-store'
+    return resp
+
+
+@app.route('/api/problem-reports/<int:rid>/status', methods=['POST'])
+@portal_admin_only
+def problem_report_status(rid):
+    d = request.json or {}
+    st = 'fixed' if d.get('status') == 'fixed' else 'open'
+    who = _who() or {}
+    _pr_tables()
+    conn = get_db(); c = conn.cursor()
+    c.execute('''UPDATE problem_reports SET status=%s, admin_note=COALESCE(%s, admin_note),
+                 fixed_by=CASE WHEN %s='fixed' THEN %s ELSE NULL END, fixed_at=CASE WHEN %s='fixed' THEN NOW() ELSE NULL END
+                 WHERE id=%s''', (st, (d.get('note') or None) and str(d.get('note'))[:1000], st, who.get('name'), st, rid))
+    conn.commit(); conn.close()
+    return jsonify({'ok': True})
+
+
+# ------------------------------------------------------- SSN by phone, for the call only --
+# "📞 SSN by phone": the customer says their Social Security number to the secure AI
+# line. It is never saved — the vault holds it encrypted for 30 minutes so "🪪 Fill SSN"
+# can type it into the website (behind dots), then wipes it. Nobody here sees it.
+def _my_extension():
+    import cms_db
+    who = _who() or {}
+    try:
+        conn = cms_db._connect(); cu = conn.cursor()
+        cu.execute('SELECT TOP 1 LTRIM(RTRIM(Extension)) FROM Employee WHERE Id = %s', (int(who.get('employee_id') or 0),))
+        row = cu.fetchone(); conn.close()
+        return (row[0] or '') if row else ''
+    except Exception as e:
+        print('[ssn] extension lookup failed: ' + str(e)[:160])
+        return ''
+
+
+@app.route('/api/customers/<int:account_id>/ssn-by-phone', methods=['POST'])
+@portal_manager_only
+def customer_ssn_by_phone(account_id):
+    who = _who() or {}
+    ext = _my_extension()
+    if not ext:
+        return jsonify({'error': 'Your CMS profile has no phone extension, so your call cannot be found.'}), 400
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute("""INSERT INTO cms_audit (who, employee_id, action, table_name, row_id, before_json, after_json, committed)
+                     VALUES (%s, %s, 'ssn_phone_request', 'Account', %s, NULL, %s, TRUE)""",
+                  (who.get('name'), who.get('employee_id'), account_id, json.dumps({'extension': ext})))
+        conn.commit(); conn.close()
+    except Exception as e:
+        return jsonify({'error': 'Could not record it, so nothing was started. ' + str(e)[:120]}), 500
+    try:
+        r = _vault_call('POST', '/api/cms/phone-pw-request', {'account_id': account_id, 'kind': 'ssn', 'ref': 'ssn',
+                        'site': 'Social Security number', 'agent': who.get('name'), 'extension': ext}, timeout=40)
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    return jsonify({'request_id': r.get('request_id'), 'account_id': account_id})
+
+
+@app.route('/api/customers/<int:account_id>/ssn', methods=['GET'])
+@portal_or_manager
+def customer_ssn_status(account_id):
+    try:
+        return jsonify(_vault_call('GET', '/api/cms/ssn-status', params={'account_id': account_id}))
+    except Exception as e:
+        return jsonify({'ready': False, 'error': str(e)[:160]})
+
+
+@app.route('/api/customers/<int:account_id>/ssn/fill', methods=['POST'])
+@portal_or_manager
+def customer_ssn_ticket(account_id):
+    who = _who() or {}
+    try:
+        return jsonify(_vault_call('POST', '/api/cms/ssn-ticket', {'account_id': account_id, 'agent': who.get('name')}))
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+
+
+@app.route('/api/customers/<int:account_id>/ssn/erase', methods=['POST'])
+@portal_or_manager
+def customer_ssn_erase(account_id):
+    try:
+        return jsonify(_vault_call('POST', '/api/cms/ssn-erase', {'account_id': account_id, 'agent': (_who() or {}).get('name')}))
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+
+
 @app.route('/api/personal-info/<int:info_id>', methods=['DELETE'])
 @portal_manager_only
 def personal_info_delete(info_id):
-    import cms_write
-    return _sms_call(cms_write.delete_personal_info, info_id, _who())
+    import cms_write, cms_db
+    info = None
+    try:
+        info = cms_db.personal_info(info_id)
+    except Exception:
+        pass
+    resp = _sms_call(cms_write.delete_personal_info, info_id, _who())
+    if info and not isinstance(resp, tuple):   # deleted: its password in the vault goes too (if it had one)
+        try:
+            _vault_call('POST', '/api/cms/login-password/remove', {'account_id': info['account_id'], 'ref': 'pi:%d' % info_id,
+                        'agent': (_who() or {}).get('name')})
+        except Exception as e:
+            print('[login-pw] remove: ' + str(e)[:120])
+    return resp
 
 
 @app.route('/api/credentials/<int:credential_id>', methods=['POST'])
@@ -16650,7 +16912,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'cards-notes-2'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'problems-ssn-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
