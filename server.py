@@ -8000,7 +8000,7 @@ def personal_info_phone_password(info_id):
     except Exception as e:
         return jsonify({'error': 'Could not record it, so nothing was started. ' + str(e)[:120]}), 500
     try:
-        r = _vault_call('POST', '/api/cms/phone-pw-request', {
+        r = _vault_call('POST', '/api/cms/phone-pw-request', {'phones': _account_phones(info['account_id']), 
             'account_id': info['account_id'], 'ref': 'pi:%d' % info_id, 'site': (sites[0] if sites else info['title']),
             'username': user or '', 'agent': who.get('name'), 'extension': ext}, timeout=40)
     except Exception as e:
@@ -8575,6 +8575,16 @@ def problem_report_status(rid):
 # "📞 SSN by phone": the customer says their Social Security number to the secure AI
 # line. It is never saved — the vault holds it encrypted for 30 minutes so "🪪 Fill SSN"
 # can type it into the website (behind dots), then wipes it. Nobody here sees it.
+def _account_phones(account_id):
+    """The customer's numbers (last 10 digits) — the phone server only moves an outgoing call to one of these."""
+    try:
+        import cms_db
+        return cms_db.account_phone_tails(account_id)
+    except Exception as e:
+        print('[phone] numbers for %s: %s' % (account_id, str(e)[:120]))
+        return []
+
+
 def _my_extension():
     import cms_db
     who = _who() or {}
@@ -8604,7 +8614,7 @@ def customer_ssn_by_phone(account_id):
     except Exception as e:
         return jsonify({'error': 'Could not record it, so nothing was started. ' + str(e)[:120]}), 500
     try:
-        r = _vault_call('POST', '/api/cms/phone-pw-request', {'account_id': account_id, 'kind': 'ssn', 'ref': 'ssn',
+        r = _vault_call('POST', '/api/cms/phone-pw-request', {'phones': _account_phones(account_id), 'account_id': account_id, 'kind': 'ssn', 'ref': 'ssn',
                         'site': 'Social Security number', 'agent': who.get('name'), 'extension': ext}, timeout=40)
     except Exception as e:
         return jsonify({'error': str(e)[:200]}), 400
@@ -8624,7 +8634,7 @@ def customer_card_by_phone(account_id):
     except Exception as e:
         return jsonify({'error': 'Could not record it, so nothing was started. ' + str(e)[:120]}), 500
     try:
-        r = _vault_call('POST', '/api/cms/phone-pw-request', {'account_id': account_id, 'kind': 'card', 'ref': 'card',
+        r = _vault_call('POST', '/api/cms/phone-pw-request', {'phones': _account_phones(account_id), 'account_id': account_id, 'kind': 'card', 'ref': 'card',
                         'site': 'card', 'customer_name': ((request.json or {}).get('name') or '')[:80],
                         'agent': who.get('name'), 'extension': ext}, timeout=40)
     except Exception as e:
@@ -16933,7 +16943,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'card-phone-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'card-phone-3'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
@@ -17063,6 +17073,8 @@ PORTAL_ALLOWED_PREFIXES = (
     # files and its endpoints have to be reachable on the CMS hostname too
     '/skinblock', '/skinblock2', '/skinblock3', '/models/', '/sbassets', '/api/skinblock', '/api/texts/',
     '/api/cms-db/', '/api/connections', '/static/', '/favicon',
+    # "⚠ Report a problem" (every agent) and Blocked Numbers (managers) — each route checks who may use it
+    '/api/problem-reports', '/api/blocked-callers',
 )
 
 

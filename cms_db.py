@@ -3114,6 +3114,30 @@ def associate_number(account_id, phone):
         return False
 
 
+def account_phone_tails(account_id):
+    """Every phone number on an account (its four phone fields + the numbers linked to it), as last-10 digits.
+    The phone server uses it to make sure an OUTGOING call is really to this customer before moving it."""
+    conn = _connect()
+    try:
+        cu = conn.cursor()
+        cu.execute('SELECT Phone, HomePhone, OtherPhone, Mobile FROM Account WHERE Id = %s', (int(account_id),))
+        r = cu.fetchone() or ()
+        texts = [str(x or '') for x in r]
+        try:
+            cu.execute('SELECT Phone FROM AccountAssociatedPhoneNumber WHERE AccountId = %s', (int(account_id),))
+            texts += [str(x[0] or '') for x in cu.fetchall()]
+        except Exception:
+            pass
+    finally:
+        conn.close()
+    out = []
+    for t in texts:
+        for d in ''.join(ch if ch.isdigit() else ' ' for ch in t).split():
+            if len(d) >= 10 and d[-10:] not in out:
+                out.append(d[-10:])
+    return out[:20]
+
+
 # A phone field with its usual decorations taken out, so numbers compare as digits.
 _PHONE_CLEAN = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(ISNULL(%s,''),'-',''),' ',''),'(',''),')',''),'.','')"
 
