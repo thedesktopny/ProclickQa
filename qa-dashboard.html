@@ -14787,7 +14787,9 @@ async function scLoad(){
       <h2 class="payh" style="margin:0;">💳 Cards for websites</h2>
       <span class="payhint" style="margin:0;">Saved in the vault — only the last 4 digits are ever shown here.</span>
       <button class="btn btn-outline" style="margin-left:auto;font-size:12px;" onclick="scAdd(this)">+ Add card</button>
+      ${(portalIsManager || portalIsAdmin) ? `<button class="btn btn-outline" style="font-size:12px;" onclick="scByPhone(this)" title="On the call with this customer: they say the card to the secure AI line (you hear hold music)">📞 Add card by phone</button>` : ''}
     </div>
+    <div id="sc-phone" style="font-size:12px;color:var(--text2);"></div>
     <div id="sc-link"></div>
     ${r.error ? `<div class="payhint" style="color:var(--red)">${esc(r.error)}</div>` : ''}
     ${cards.length ? cards.map(c => `<div class="payrow" style="cursor:default;flex-wrap:wrap;">
@@ -14817,6 +14819,26 @@ async function scLoad(){
       </div>
     </div>`;
   ssnStatus();
+}
+async function scByPhone(btn){
+  if(!cuData) return;
+  if(!confirm('You must be on the phone with this customer right now.\n\nTheir call goes to the secure AI line: they say the card number, expiry, security code, name and ZIP to the AI (you hear hold music), then they come back to you. The card is saved in the vault — nobody sees the number.\n\nGo ahead?')) return;
+  const st = document.getElementById('sc-phone');
+  btn.disabled = true; const label = btn.textContent; btn.textContent = 'Moving the call…';
+  let r; try{ r = await API.post(`/api/customers/${cuData.account.id}/card-by-phone`, {name: cuData.account.name || ''}); }catch(e){ r = {error: e.message}; }
+  if(r.error){ st.textContent = '❌ ' + r.error; btn.disabled = false; btn.textContent = label; return; }
+  st.textContent = 'The customer is on the secure AI line — you will hear them again when it is done.';
+  btn.textContent = 'With the AI…';
+  const until = Date.now() + 16 * 60 * 1000;
+  while(Date.now() < until){
+    await new Promise(res => setTimeout(res, 2500));
+    let x; try{ x = await API.get(`/api/personal-info/phone-password-status?id=${r.request_id}&account_id=${r.account_id}`); }catch(e){ continue; }
+    if(x.status === 'saved'){ st.textContent = '✅ Card saved: ' + (x.note || ''); break; }
+    if(x.status === 'failed'){ st.textContent = '❌ Not saved: ' + (x.note || 'the AI could not get it'); break; }
+    if(x.status === 'expired'){ st.textContent = '❌ Timed out.'; break; }
+  }
+  btn.disabled = false; btn.textContent = label;
+  const keep = st.textContent; await scLoad(); const st2 = document.getElementById('sc-phone'); if(st2) st2.textContent = keep;
 }
 async function ssnStatus(){
   if(!cuData) return;

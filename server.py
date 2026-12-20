@@ -8611,6 +8611,27 @@ def customer_ssn_by_phone(account_id):
     return jsonify({'request_id': r.get('request_id'), 'account_id': account_id})
 
 
+@app.route('/api/customers/<int:account_id>/card-by-phone', methods=['POST'])
+@portal_manager_only
+def customer_card_by_phone(account_id):
+    """💳 Add card by phone: the customer says the card to the secure AI line; it goes straight into the vault."""
+    who = _who() or {}
+    ext = _my_extension()
+    if not ext:
+        return jsonify({'error': 'Your CMS profile has no phone extension, so your call cannot be found.'}), 400
+    try:
+        _sc_audit('card_phone_request', account_id, {'extension': ext})
+    except Exception as e:
+        return jsonify({'error': 'Could not record it, so nothing was started. ' + str(e)[:120]}), 500
+    try:
+        r = _vault_call('POST', '/api/cms/phone-pw-request', {'account_id': account_id, 'kind': 'card', 'ref': 'card',
+                        'site': 'card', 'customer_name': ((request.json or {}).get('name') or '')[:80],
+                        'agent': who.get('name'), 'extension': ext}, timeout=40)
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    return jsonify({'request_id': r.get('request_id'), 'account_id': account_id})
+
+
 @app.route('/api/customers/<int:account_id>/ssn', methods=['GET'])
 @portal_or_manager
 def customer_ssn_status(account_id):
@@ -16912,7 +16933,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'problems-ssn-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'card-phone-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
