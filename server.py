@@ -16305,9 +16305,16 @@ def _time_report_data(date_from, date_to, employee='', grace=5, source='auto'):
                                     if _orig_pay is not None else None,
                 }
                 if _ded > 0:
+                    def _hm(iso):
+                        _t = _dtx.fromisoformat(iso)
+                        return _t.strftime('%I:%M %p').lstrip('0')
+                    _why = {'phone offline': 'phone off', 'DND': 'DND',
+                            'not active in CMS': 'not active in CMS', 'mixed': 'phone off / DND / not active'}
                     _row.setdefault('issues', []).append(
-                        "Couldn't take calls for %.0f min of this shift (%d gap%s) — %.2fh deducted"
-                        % (_ded, len(_counted), '' if len(_counted) == 1 else 's', _ded / 60.0))
+                        "Off the phone %.0f min, taken off pay: %s"
+                        % (_ded, '; '.join('%s\u2013%s %s (%.0fm)' % (_hm(_g['from']), _hm(_g['to']),
+                                                                       _why.get(_g['reason'], _g['reason']), _g['deducted_minutes'])
+                                          for _g in _counted)))
                 if _av.get('available_pct') is not None and _av['available_pct'] < 60:
                     _row.setdefault('issues', []).append(
                         "Available on the phone only %.0f%% of the shift" % _av['available_pct'])
@@ -17110,7 +17117,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'payroll-fix-2'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'payroll-fix-3'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
