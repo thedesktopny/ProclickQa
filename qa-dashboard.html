@@ -1330,7 +1330,7 @@ input[type="checkbox"]:focus-visible{ box-shadow:0 0 0 3px rgba(123,108,246,.2);
     </div>
   </div>
   </div>
-<div id="pr-side" onclick="prOpen()" title="Something not working? Tell us — with screenshots"
+<div id="pb-side" onclick="pbOpen()" title="Something not working? Tell us — with screenshots"
      style="display:none;margin:6px 14px 0;padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;font-weight:600;color:var(--text2);cursor:pointer;text-align:center;">⚠ Report a problem</div>
 <div class="sidebar-footer">
     <div class="avatar" id="sidebar-avatar">DV</div>
@@ -2072,16 +2072,16 @@ input[type="checkbox"]:focus-visible{ box-shadow:0 0 0 3px rgba(123,108,246,.2);
     <button class="navtoggle" onclick="toggleNav()" aria-label="Menu">☰</button>
     <div class="page-title">⚠️ Problem Reports</div>
     <div class="topbar-right">
-      <select id="pr-status" class="cms-in" onchange="prLoad()"><option value="open">Open</option><option value="fixed">Fixed</option><option value="all">All</option></select>
-      <select id="pr-cat" class="cms-in" onchange="prRender()"><option value="">All kinds</option></select>
-      <span id="pr-count" style="font-size:11.5px;color:var(--text3);"></span>
-      <button class="btn btn-outline" onclick="prLoad()">Refresh</button>
+      <select id="pb-status" class="cms-in" onchange="pbLoad()"><option value="open">Open</option><option value="fixed">Fixed</option><option value="all">All</option></select>
+      <select id="pb-cat" class="cms-in" onchange="pbRender()"><option value="">All kinds</option></select>
+      <span id="pb-count" style="font-size:11.5px;color:var(--text3);"></span>
+      <button class="btn btn-outline" onclick="pbLoad()">Refresh</button>
     </div>
   </div>
   <div style="padding:18px 26px 44px;">
     <div class="payhint" style="margin-bottom:14px;">What agents sent with <b>⚠ Report a problem</b>: who, the exact time it was sent, when they say it happened,
       the page they were on, and their screenshots. To see their screen at that time, open the agent's recording in AgentMonitor.</div>
-    <div id="pr-list"></div>
+    <div id="pb-list"></div>
   </div>
 </div>
 
@@ -8871,7 +8871,7 @@ function showPage(id){
   if(id==='teams') loadTeams();
   if(id==='sms-numbers'){ loadSmsNumbers(); slogLoad(); }
   if(id==='blocked') blLoad();
-  if(id==='problems') prLoad();
+  if(id==='problems') pbLoad();
   if(id==='skin-block') sbOpen();
   if(id==='staffing') loadStaffing();
   if(id==='qa-assign') loadQaAssign();
@@ -19311,112 +19311,112 @@ function showCallFlagPopup(callId, agentName, status, flagTitle, flagDesc, dateS
 function exportReport(){showToast('📊 Export coming soon!');}
 </script>
 <!-- ⚠ Report a problem: on every page, for everyone signed in -->
-<button id="pr-fab" onclick="prOpen()" title="Report a problem" aria-label="Report a problem"
+<button id="pb-fab" onclick="pbOpen()" title="Report a problem" aria-label="Report a problem"
   style="position:fixed;left:10px;bottom:10px;z-index:9000;display:none;width:34px;height:34px;background:var(--surface,#1b1f33);color:var(--text,#fff);border:1px solid var(--border,#444);border-radius:50%;font-size:15px;cursor:pointer;opacity:.75;box-shadow:0 2px 8px rgba(0,0,0,.25);">⚠</button>
-<div id="pr-modal" style="display:none;position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.45);align-items:center;justify-content:center;">
+<div id="pb-modal" style="display:none;position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.45);align-items:center;justify-content:center;">
   <div class="card" style="width:min(560px,94vw);max-height:92vh;overflow:auto;padding:18px 20px;">
     <div style="display:flex;align-items:center;"><h2 class="payh" style="margin:0;">⚠ Report a problem</h2>
-      <button onclick="prClose()" style="margin-left:auto;background:none;border:none;color:var(--text3);font-size:20px;cursor:pointer;">×</button></div>
+      <button onclick="pbClose()" style="margin-left:auto;background:none;border:none;color:var(--text3);font-size:20px;cursor:pointer;">×</button></div>
     <div class="payhint" style="margin:6px 0 12px;">The more you tell us, the faster it gets fixed. Your name and the time are added by themselves.</div>
     <label style="font-size:12px;font-weight:600;">What is it about?</label>
-    <select id="pr-f-cat" class="cms-in" style="width:100%;margin:4px 0 10px;">
+    <select id="pb-f-cat" class="cms-in" style="width:100%;margin:4px 0 10px;">
       <option>Login / Sign in</option><option>Cards</option><option>Skin Block</option><option>Packaging form</option><option>Text messages</option><option selected>General</option></select>
     <label style="font-size:12px;font-weight:600;">What happened?</label>
-    <textarea id="pr-f-text" class="cms-in" rows="5" style="width:100%;box-sizing:border-box;margin:4px 0 10px;" maxlength="4000"
+    <textarea id="pb-f-text" class="cms-in" rows="5" style="width:100%;box-sizing:border-box;margin:4px 0 10px;" maxlength="4000"
       placeholder="What did you do, what did you expect, and what happened instead? Which customer / website?"></textarea>
     <label style="font-size:12px;font-weight:600;">When did it happen?</label>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 10px;">
-      <select id="pr-f-when" class="cms-in" onchange="document.getElementById('pr-f-at').style.display=this.value==='at'?'':'none'">
+      <select id="pb-f-when" class="cms-in" onchange="document.getElementById('pb-f-at').style.display=this.value==='at'?'':'none'">
         <option value="now">Just now</option><option value="at">Earlier — I'll pick the time</option></select>
-      <input id="pr-f-at" type="datetime-local" class="cms-in" style="display:none">
+      <input id="pb-f-at" type="datetime-local" class="cms-in" style="display:none">
     </div>
     <label style="font-size:12px;font-weight:600;">Screenshots</label>
-    <div id="pr-drop" tabindex="0" onclick="document.getElementById('pr-f-file').click()"
+    <div id="pb-drop" tabindex="0" onclick="document.getElementById('pb-f-file').click()"
       style="border:2px dashed var(--border,#555);border-radius:9px;padding:14px;text-align:center;font-size:12px;color:var(--text2);cursor:pointer;margin:4px 0 6px;">
       Drop screenshots here, paste them (Ctrl+V), or click to choose — up to 6</div>
-    <input id="pr-f-file" type="file" accept="image/*" multiple style="display:none" onchange="prAddFiles(this.files);this.value=''">
-    <div id="pr-thumbs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;"></div>
-    <div id="pr-f-err" style="color:var(--red);font-size:12px;min-height:14px;"></div>
+    <input id="pb-f-file" type="file" accept="image/*" multiple style="display:none" onchange="pbAddFiles(this.files);this.value=''">
+    <div id="pb-thumbs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;"></div>
+    <div id="pb-f-err" style="color:var(--red);font-size:12px;min-height:14px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
-      <button class="btn btn-secondary" onclick="prClose()">Cancel</button>
-      <button class="btn btn-primary" id="pr-f-send" onclick="prSend()">Send</button></div>
+      <button class="btn btn-secondary" onclick="pbClose()">Cancel</button>
+      <button class="btn btn-primary" id="pb-f-send" onclick="pbSend()">Send</button></div>
   </div>
 </div>
 <script>
-let prFiles = [], PR_ROWS = [];
-function prShowFab(){
+let pbFiles = [], PB_ROWS = [];
+function pbShowFab(){
   const signedIn = (typeof portalTicket !== 'undefined' && portalTicket) || (typeof getToken === 'function' && getToken());
   // on a computer it sits in the left menu (it covered page buttons like "Finish" bottom-right);
   // only on a phone-size screen, where the menu is folded away, a small ⚠ shows bottom-left
   const small = window.innerWidth < 900;
-  const side = document.getElementById('pr-side'); if(side) side.style.display = signedIn ? '' : 'none';
-  const fab = document.getElementById('pr-fab'); if(fab) fab.style.display = signedIn && small ? '' : 'none';
+  const side = document.getElementById('pb-side'); if(side) side.style.display = signedIn ? '' : 'none';
+  const fab = document.getElementById('pb-fab'); if(fab) fab.style.display = signedIn && small ? '' : 'none';
 }
-setInterval(prShowFab, 3000); document.addEventListener('DOMContentLoaded', prShowFab);
-function prOpen(){
-  prFiles = []; prThumbs();
-  ['pr-f-text','pr-f-at'].forEach(id => document.getElementById(id).value = '');
-  document.getElementById('pr-f-when').value = 'now'; document.getElementById('pr-f-at').style.display = 'none';
-  document.getElementById('pr-f-err').textContent = '';
-  document.getElementById('pr-modal').style.display = 'flex';
-  document.getElementById('pr-f-text').focus();
+setInterval(pbShowFab, 3000); document.addEventListener('DOMContentLoaded', pbShowFab);
+function pbOpen(){
+  pbFiles = []; pbThumbs();
+  ['pb-f-text','pb-f-at'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('pb-f-when').value = 'now'; document.getElementById('pb-f-at').style.display = 'none';
+  document.getElementById('pb-f-err').textContent = '';
+  document.getElementById('pb-modal').style.display = 'flex';
+  document.getElementById('pb-f-text').focus();
 }
-function prClose(){ document.getElementById('pr-modal').style.display = 'none'; prFiles = []; }
-function prAddFiles(list){
+function pbClose(){ document.getElementById('pb-modal').style.display = 'none'; pbFiles = []; }
+function pbAddFiles(list){
   for(const f of list){
     if(!/^image\//.test(f.type)) continue;
-    if(prFiles.length >= 6){ document.getElementById('pr-f-err').textContent = 'Up to 6 screenshots.'; break; }
-    if(f.size > 6 * 1024 * 1024){ document.getElementById('pr-f-err').textContent = f.name + ' is too big (over 6 MB).'; continue; }
+    if(pbFiles.length >= 6){ document.getElementById('pb-f-err').textContent = 'Up to 6 screenshots.'; break; }
+    if(f.size > 6 * 1024 * 1024){ document.getElementById('pb-f-err').textContent = f.name + ' is too big (over 6 MB).'; continue; }
     const rd = new FileReader();
-    rd.onload = () => { prFiles.push({name: f.name || 'screenshot.png', mime: f.type, data: rd.result}); prThumbs(); };
+    rd.onload = () => { pbFiles.push({name: f.name || 'screenshot.png', mime: f.type, data: rd.result}); pbThumbs(); };
     rd.readAsDataURL(f);
   }
 }
-function prThumbs(){
-  document.getElementById('pr-thumbs').innerHTML = prFiles.map((f, i) => `<div style="position:relative;">
+function pbThumbs(){
+  document.getElementById('pb-thumbs').innerHTML = pbFiles.map((f, i) => `<div style="position:relative;">
     <img src="${f.data}" style="height:64px;border-radius:6px;border:1px solid var(--border);">
-    <button onclick="prFiles.splice(${i},1);prThumbs()" style="position:absolute;top:-6px;right:-6px;border-radius:50%;border:none;background:var(--red,#c0392b);color:#fff;width:18px;height:18px;font-size:11px;cursor:pointer;">×</button></div>`).join('');
+    <button onclick="pbFiles.splice(${i},1);pbThumbs()" style="position:absolute;top:-6px;right:-6px;border-radius:50%;border:none;background:var(--red,#c0392b);color:#fff;width:18px;height:18px;font-size:11px;cursor:pointer;">×</button></div>`).join('');
 }
 (function(){
-  const drop = () => document.getElementById('pr-drop');
+  const drop = () => document.getElementById('pb-drop');
   document.addEventListener('paste', e => {
-    if(document.getElementById('pr-modal').style.display !== 'flex') return;
+    if(document.getElementById('pb-modal').style.display !== 'flex') return;
     const imgs = [...(e.clipboardData || {}).items || []].filter(x => x.kind === 'file' && /^image\//.test(x.type)).map(x => x.getAsFile());
-    if(imgs.length){ e.preventDefault(); prAddFiles(imgs); }
+    if(imgs.length){ e.preventDefault(); pbAddFiles(imgs); }
   });
-  document.addEventListener('dragover', e => { if(e.target.closest && e.target.closest('#pr-modal')){ e.preventDefault(); drop().style.borderColor = 'var(--accent)'; } });
-  document.addEventListener('drop', e => { if(e.target.closest && e.target.closest('#pr-modal')){ e.preventDefault(); drop().style.borderColor = ''; prAddFiles(e.dataTransfer.files); } });
+  document.addEventListener('dragover', e => { if(e.target.closest && e.target.closest('#pb-modal')){ e.preventDefault(); drop().style.borderColor = 'var(--accent)'; } });
+  document.addEventListener('drop', e => { if(e.target.closest && e.target.closest('#pb-modal')){ e.preventDefault(); drop().style.borderColor = ''; pbAddFiles(e.dataTransfer.files); } });
 })();
-async function prSend(){
-  const err = document.getElementById('pr-f-err'), text = document.getElementById('pr-f-text').value.trim();
+async function pbSend(){
+  const err = document.getElementById('pb-f-err'), text = document.getElementById('pb-f-text').value.trim();
   if(text.length < 5){ err.textContent = 'Write what happened.'; return; }
-  const when = document.getElementById('pr-f-when').value, at = document.getElementById('pr-f-at').value;
+  const when = document.getElementById('pb-f-when').value, at = document.getElementById('pb-f-at').value;
   if(when === 'at' && !at){ err.textContent = 'Pick when it happened.'; return; }
   const page = (location.hash || '').replace('#', '') || (document.querySelector('.page.active') || {}).id || '';
-  const btn = document.getElementById('pr-f-send'); btn.disabled = true; err.textContent = '';
-  let r; try{ r = await API.post('/api/problem-reports', {category: document.getElementById('pr-f-cat').value, text,
-      happened: when === 'now' ? 'just now' : new Date(at).toLocaleString(), page: page.replace(/^page-/, ''), files: prFiles}); }
+  const btn = document.getElementById('pb-f-send'); btn.disabled = true; err.textContent = '';
+  let r; try{ r = await API.post('/api/problem-reports', {category: document.getElementById('pb-f-cat').value, text,
+      happened: when === 'now' ? 'just now' : new Date(at).toLocaleString(), page: page.replace(/^page-/, ''), files: pbFiles}); }
   catch(e){ r = {error: e.message}; }
   btn.disabled = false;
   if(!r || r.error){ err.textContent = (r && r.error) || 'Not sent.'; return; }
-  prClose(); showToast('Sent — thank you! We will look at it.');
+  pbClose(); showToast('Sent — thank you! We will look at it.');
 }
 // ---- the admin page
-async function prLoad(){
-  const list = document.getElementById('pr-list'); if(!list) return;
-  let r; try{ r = await API.get('/api/problem-reports?status=' + document.getElementById('pr-status').value); }catch(e){ r = {error: e.message}; }
+async function pbLoad(){
+  const list = document.getElementById('pb-list'); if(!list) return;
+  let r; try{ r = await API.get('/api/problem-reports?status=' + document.getElementById('pb-status').value); }catch(e){ r = {error: e.message}; }
   if(!r || r.error){ list.innerHTML = '<div class="payhint" style="color:var(--red)">Could not load: ' + esc((r && r.error) || '') + '</div>'; return; }
-  PR_ROWS = r.reports || [];
-  const sel = document.getElementById('pr-cat'), keep = sel.value;
+  PB_ROWS = r.reports || [];
+  const sel = document.getElementById('pb-cat'), keep = sel.value;
   sel.innerHTML = '<option value="">All kinds</option>' + (r.categories || []).map(c => `<option>${esc(c)}</option>`).join('');
   sel.value = keep;
-  document.getElementById('pr-count').textContent = r.open + ' open';
-  prRender();
+  document.getElementById('pb-count').textContent = r.open + ' open';
+  pbRender();
 }
-function prRender(){
-  const list = document.getElementById('pr-list'); if(!list) return;
-  const cat = document.getElementById('pr-cat').value;
-  const rows = PR_ROWS.filter(x => !cat || x.category === cat);
+function pbRender(){
+  const list = document.getElementById('pb-list'); if(!list) return;
+  const cat = document.getElementById('pb-cat').value;
+  const rows = PB_ROWS.filter(x => !cat || x.category === cat);
   list.innerHTML = rows.length ? rows.map(x => `<div class="card" style="padding:14px 16px;margin-bottom:12px;${x.status === 'fixed' ? 'opacity:.7' : ''}">
       <div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;">
         <b>#${x.id} · ${esc(x.category)}</b>
@@ -19425,26 +19425,26 @@ function prRender(){
         <span style="margin-left:auto;font-size:12px;">${x.status === 'fixed' ? '✅ Fixed' + (x.fixed_by ? ' by ' + esc(x.fixed_by) : '') : '🟠 Open'}</span>
       </div>
       <div style="white-space:pre-wrap;font-size:13px;margin:8px 0;">${esc(x.text)}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">${(x.files || []).map(f => `<img data-prf="${f}" style="height:110px;border-radius:6px;border:1px solid var(--border);cursor:zoom-in;" onclick="prBig(this)">`).join('')}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">${(x.files || []).map(f => `<img data-prf="${f}" style="height:110px;border-radius:6px;border:1px solid var(--border);cursor:zoom-in;" onclick="pbBig(this)">`).join('')}</div>
       ${x.note ? `<div class="payhint" style="margin-top:6px;">Note: ${esc(x.note)}</div>` : ''}
       <div style="display:flex;gap:6px;margin-top:8px;justify-content:flex-end;">
-        ${x.status === 'fixed' ? `<button class="btn btn-outline" style="font-size:12px;" onclick="prMark(${x.id},'open')">Open again</button>`
-          : `<button class="btn btn-primary" style="font-size:12px;" onclick="prMark(${x.id},'fixed')">Mark fixed</button>`}</div>
+        ${x.status === 'fixed' ? `<button class="btn btn-outline" style="font-size:12px;" onclick="pbMark(${x.id},'open')">Open again</button>`
+          : `<button class="btn btn-primary" style="font-size:12px;" onclick="pbMark(${x.id},'fixed')">Mark fixed</button>`}</div>
     </div>`).join('') : '<div class="payhint">No reports here.</div>';
   // screenshots need the sign-in header, so they are fetched, not linked
   list.querySelectorAll('img[data-prf]').forEach(async img => {
     try{ const b = await fetch('/api/problem-reports/file/' + img.dataset.prf, {headers: authHeaders()}); if(b.ok) img.src = URL.createObjectURL(await b.blob()); }catch(e){}
   });
 }
-function prBig(img){
+function pbBig(img){
   const w = document.createElement('div');
   w.style.cssText = 'position:fixed;inset:0;z-index:9600;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;cursor:zoom-out;';
   w.innerHTML = `<img src="${img.src}" style="max-width:95vw;max-height:95vh;">`; w.onclick = () => w.remove(); document.body.appendChild(w);
 }
-async function prMark(id, status){
+async function pbMark(id, status){
   const note = status === 'fixed' ? (prompt('Note (optional) — what was fixed?') || '') : '';
   try{ await API.post(`/api/problem-reports/${id}/status`, {status, note}); }catch(e){}
-  prLoad();
+  pbLoad();
 }
 </script>
 </body>
