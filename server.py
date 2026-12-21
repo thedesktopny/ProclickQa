@@ -8980,6 +8980,60 @@ def _phone_live():
 _PHONE_SYNC_LOCK_KEY = 7461011
 
 
+_PHONE_AVAIL_LOCK_KEY = 7461033
+
+
+def _phone_availability_collector():
+    """Keeps phone_status_snapshots filled — payroll's off-phone deduction reads
+    it. Until Dec 21 2026 nothing filled it on a schedule, so pay runs silently
+    deducted nothing. The phone system sends a row only when an agent's phone or
+    CMS status CHANGES; we store every row. At start it catches up the last 35
+    days, then every 10 minutes it re-reads the last 3 hours (repeats are ignored)."""
+    import threading
+    import phone_status as PS
+    if not PS.configured():
+        print('[phone-avail] PHONE_API_KEY not set - not collecting', flush=True)
+        return
+
+    def grab(a, b):
+        conn = get_db()
+        try:
+            return PS.store(conn, PS.fetch(a.strftime('%Y-%m-%d %H:%M:%S'), b.strftime('%Y-%m-%d %H:%M:%S')))
+        finally:
+            conn.close()
+
+    def loop():
+        time.sleep(45)
+        caught_up = False
+        while True:
+            try:
+                lk = _pg_connect(); lk.autocommit = True; lc = lk.cursor()
+                lc.execute('SELECT pg_try_advisory_lock(%s)', (_PHONE_AVAIL_LOCK_KEY,))
+                if lc.fetchone()[0]:
+                    try:
+                        now = _local_now()
+                        if not caught_up:
+                            saved, day = 0, (now - timedelta(days=35)).replace(hour=0, minute=0, second=0, microsecond=0)
+                            while day < now:
+                                saved += grab(day, min(day + timedelta(days=1) - timedelta(seconds=1), now))
+                                day += timedelta(days=1)
+                            caught_up = True
+                            print('[phone-avail] caught up 35 days: %d new rows' % saved, flush=True)
+                        n = grab(now - timedelta(hours=3), now)
+                        if n:
+                            lc.execute("""INSERT INTO app_settings (key, value, updated_at) VALUES ('phone_avail_last', %s, NOW())
+                                          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()""",
+                                       (json.dumps({'at': now.isoformat(), 'new_rows': n}),))
+                    finally:
+                        lc.execute('SELECT pg_advisory_unlock(%s)', (_PHONE_AVAIL_LOCK_KEY,))
+                lk.close()
+            except Exception as e:
+                print('[phone-avail] failed: ' + str(e)[:160], flush=True)
+            time.sleep(600)
+
+    threading.Thread(target=loop, daemon=True, name='phone-avail').start()
+
+
 def _phone_status_syncer():
     """Every 20 seconds one worker makes the phone system's agent status match
     the CMS (clock in/out, break, DND). Last result is kept in app_settings
@@ -14410,7 +14464,7 @@ def phone_status_collect():
 
 
 @app.route('/api/phone-status/status', methods=['GET'])
-@require_manager
+@require_manager_or_portal
 def phone_status_status():
     """What availability data we hold, so it's obvious whether a gap in the
     report is an agent being offline or us simply not having collected."""
@@ -15401,47 +15455,52 @@ def _load_snapshots(conn, start, end):
 
 
 def _availability_for_shift(conn, ext, emp_id, start, end, interval, snaps=None):
-    """Availability inside one shift, matched on extension or employee id."""
+    """Availability inside one shift, matched on extension or employee id.
+
+    The phone system sends a row only when an agent's phone or CMS status
+    CHANGES (not a snapshot every minute), so each state lasts from its row to
+    the next one. The state at clock-in is the last change before it (looked for
+    up to 16 hours back); if there is none, the shift is measured from its first
+    change and the time before that is not counted against anyone."""
     if start is None or end is None or (not ext and emp_id is None):
         return None
+    look_back = start - timedelta(hours=16)
     if snaps is not None:
         import bisect
         seq = snaps['ext'].get(str(ext or '').strip()) or snaps['id'].get(emp_id) or []
         times = [r[0] for r in seq]
-        raw = seq[bisect.bisect_left(times, start):bisect.bisect_left(times, end)]
+        i0 = bisect.bisect_right(times, start)
+        i1 = bisect.bisect_left(times, end)
+        prior = seq[i0 - 1] if i0 > 0 and times[i0 - 1] >= look_back else None
+        inside = seq[i0:i1]
     else:
         c = conn.cursor()
         c.execute("""SELECT snapshot_at, phone_status, cms_status FROM phone_status_snapshots
-                     WHERE snapshot_at >= %s AND snapshot_at < %s
+                     WHERE snapshot_at > %s AND snapshot_at < %s
                        AND (agent_ext = %s OR (employee_id IS NOT NULL AND employee_id = %s))
                      ORDER BY snapshot_at""",
                   (start, end, ext or '', emp_id))
-        raw = c.fetchall()
-    rows = [(p, m) for _, p, m in raw]
-    if not raw:
+        inside = c.fetchall()
+        c.execute("""SELECT snapshot_at, phone_status, cms_status FROM phone_status_snapshots
+                     WHERE snapshot_at <= %s AND snapshot_at >= %s
+                       AND (agent_ext = %s OR (employee_id IS NOT NULL AND employee_id = %s))
+                     ORDER BY snapshot_at DESC LIMIT 1""",
+                  (start, look_back, ext or '', emp_id))
+        prior = c.fetchone()
+    if prior is None and not inside:
         return None
-    if not rows:
+
+    # the shift as back-to-back stretches: (from, to, phone, cms)
+    marks = ([(start, prior[1], prior[2])] if prior is not None else []) + [(t, p, m) for t, p, m in inside]
+    segs = []
+    for k, (t, p, m) in enumerate(marks):
+        t2 = marks[k + 1][0] if k + 1 < len(marks) else end
+        if t2 > t:
+            segs.append((t, t2, p, m))
+    if not segs:
         return None
-    step = (interval or 60) / 60.0
-    n_av = sum(1 for p, m in rows if p and m == 1)
-    n_br = sum(1 for p, m in rows if p and m == 2)
-    n_dnd = sum(1 for p, m in rows if p and m == 3)
-    n_off = sum(1 for p, m in rows if not p)
-    total = len(rows)
-    shift_min = max(0.0, (end - start).total_seconds() / 60.0)
+    measured_from = segs[0][0]
 
-    # When did they actually become reachable, and when did they stop being so?
-    # Clocking into the CMS is not the same as being ready to take a call.
-    ready_at = next((t for t, p, m in raw if p and m == 1), None)
-    last_ready = next((t for t, p, m in reversed(raw) if p and m == 1), None)
-    late_min = round((ready_at - start).total_seconds() / 60.0, 1) if ready_at else None
-    early_off_min = round((end - last_ready).total_seconds() / 60.0, 1) if last_ready else None
-
-    # Every stretch where they couldn't take a call, anywhere in the shift.
-    #
-    # CMS break is deliberately NOT counted here: break time is already taken
-    # out of net hours, so deducting it again would charge the agent twice for
-    # the same minutes.
     def _reason(p, m):
         if not p:
             return 'phone offline'
@@ -15449,29 +15508,40 @@ def _availability_for_shift(conn, ext, emp_id, start, end, interval, snaps=None)
             return 'DND'
         if m == 0:
             return 'not active in CMS'
-        return None                      # 1 = available, 2 = break (already excluded)
+        return None                      # 1 = available, 2 = break (already out of net hours)
 
-    gaps = []
-    run_start, run_reason, run_n = None, None, 0
-    for t, p, m in raw:
+    mins = lambda a, b: (b - a).total_seconds() / 60.0
+    av = sum(mins(a, b) for a, b, p, m in segs if p and m == 1)
+    br = sum(mins(a, b) for a, b, p, m in segs if p and m == 2)
+    dnd = sum(mins(a, b) for a, b, p, m in segs if p and m == 3)
+    off = sum(mins(a, b) for a, b, p, m in segs if not p)
+
+    ready_at = next((a for a, b, p, m in segs if p and m == 1), None)
+    last_ready = next((b for a, b, p, m in reversed(segs) if p and m == 1), None)
+    late_min = round(mins(start, ready_at), 1) if ready_at else None
+    early_off_min = round(mins(last_ready, end), 1) if last_ready else None
+
+    # every stretch where they couldn't take a call; CMS break is deliberately
+    # not counted — it is already out of net hours
+    gaps, cur = [], None
+    for a, b, p, m in segs:
         why = _reason(p, m)
         if why:
-            if run_start is None:
-                run_start, run_reason, run_n = t, why, 1
+            if cur is None:
+                cur = {'from': a, 'to': b, 'reason': why}
             else:
-                run_n += 1
-                if why != run_reason:
-                    run_reason = 'mixed'
-        elif run_start is not None:
-            gaps.append({'from': run_start.isoformat(), 'to': t.isoformat(),
-                         'minutes': round(run_n * ((interval or 60) / 60.0), 1),
-                         'reason': run_reason})
-            run_start, run_reason, run_n = None, None, 0
-    if run_start is not None:
-        gaps.append({'from': run_start.isoformat(), 'to': end.isoformat(),
-                     'minutes': round(run_n * ((interval or 60) / 60.0), 1),
-                     'reason': run_reason})
+                cur['to'] = b
+                if cur['reason'] != why:
+                    cur['reason'] = 'mixed'
+        elif cur is not None:
+            gaps.append(cur); cur = None
+    if cur is not None:
+        gaps.append(cur)
+    gaps = [{'from': g['from'].isoformat(), 'to': g['to'].isoformat(),
+             'minutes': round(mins(g['from'], g['to']), 1), 'reason': g['reason']} for g in gaps]
 
+    shift_min = max(0.0, mins(start, end))
+    known = max(0.0, mins(measured_from, end))
     return {
         'gaps': gaps,
         'unavailable_minutes': round(sum(g['minutes'] for g in gaps), 1),
@@ -15479,14 +15549,14 @@ def _availability_for_shift(conn, ext, emp_id, start, end, interval, snaps=None)
         'last_ready_at': last_ready.isoformat() if last_ready else None,
         'late_to_phone_minutes': max(0.0, late_min) if late_min is not None else None,
         'early_off_phone_minutes': max(0.0, early_off_min) if early_off_min is not None else None,
-        'available_minutes': round(n_av * step, 1),
-        'available_hours': round(n_av * step / 60.0, 2),
-        'break_minutes': round(n_br * step, 1),
-        'dnd_minutes': round(n_dnd * step, 1),
-        'offline_minutes': round(n_off * step, 1),
-        'available_pct': round(n_av / total * 100, 1),
-        'coverage_pct': round(min(100.0, total * step / shift_min * 100), 1) if shift_min else None,
-        'samples': total,
+        'available_minutes': round(av, 1),
+        'available_hours': round(av / 60.0, 2),
+        'break_minutes': round(br, 1),
+        'dnd_minutes': round(dnd, 1),
+        'offline_minutes': round(off, 1),
+        'available_pct': round(av / known * 100, 1) if known else None,
+        'coverage_pct': round(min(100.0, known / shift_min * 100), 1) if shift_min else None,
+        'samples': len(inside) + (1 if prior is not None else 0),
     }
 
 
@@ -17040,7 +17110,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'payroll-fix-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'payroll-fix-2'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
@@ -18145,6 +18215,11 @@ try:
     _phone_status_syncer()
 except Exception as e:
     print('[phone-sync] could not start: ' + str(e)[:140])
+
+try:
+    _phone_availability_collector()
+except Exception as e:
+    print('[phone-avail] could not start: ' + str(e)[:140])
 
 try:
     _live_calls_reader()

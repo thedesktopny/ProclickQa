@@ -16908,6 +16908,10 @@ function prRender(){
   if(dropped.length) warn.push(`<div><b>Time outside the schedule not paid for ${dropped.length}</b> — no calls were taken in it. If someone really worked, their schedule needs correcting: ${dropped.map(a=>esc(a.employee_name)+' '+a.ot_dropped_hours.toFixed(1)+'h').join(', ')}</div>`);
   const unv = t.ot_unverified || [];
   if(unv.length) warn.push(`<div><b>Overtime paid without a call check for ${unv.length}</b> — no calls could be found for them at all: ${unv.map(esc).join(', ')}</div>`);
+  const worked = (res.report || []).filter(r => r.actual_in && r.actual_out);
+  const noPhone = worked.filter(r => !r.availability);
+  if(worked.length && noPhone.length / worked.length > 0.2)
+    warn.push(`<div><b>No phone data for ${noPhone.length} of ${worked.length} shifts</b> \u2014 time off the phone can't be taken off for them, so this run may pay too much. ${noPhone.length === worked.length ? 'The phone data has not arrived yet; it fills in within a few minutes of the server starting \u2014 reopen this pay run shortly.' : ''}</div>`);
   const diffRate = people.filter(a => a.cms_rate);
   if(diffRate.length) warn.push(`<div><b>Rate differs from the CMS for ${diffRate.length}</b>: ${diffRate.map(a=>esc(a.employee_name)+' '+prMoney(a.hourly_rate)+' here, '+prMoney(a.cms_rate)+' in CMS').join('; ')}</div>`);
   document.getElementById('pr-warn').innerHTML = warn.length ? `<div class="pr-warnbox">${warn.join('')}</div>` : '';
