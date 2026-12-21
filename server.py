@@ -16060,6 +16060,11 @@ def _time_report_data(date_from, date_to, employee='', grace=5, source='auto'):
             'break_count': break_count,
             'away_minutes': round(away_minutes),
             'segment_count': len(segments),
+            # the stretches of this shift that are PAID: clocked in and inside
+            # the scheduled block. Off-phone time is only deducted inside these
+            # (time logged out or after the shift is already unpaid).
+            'paid_windows': [[max(sg['login'], sched_in).isoformat(), min(sg['logout'], sched_out).isoformat()]
+                             for sg in segments if sg['logout'] and min(sg['logout'], sched_out) > max(sg['login'], sched_in)],
             'gross_hours': round(gross,2) if gross is not None else None,
             'net_hours': round(net,2) if net is not None else None,
             'late_minutes': round(late_min),
@@ -16133,6 +16138,8 @@ def _time_report_data(date_from, date_to, employee='', grace=5, source='auto'):
                 'actual_out': last['logout'].isoformat() if last['logout'] else None,
                 'break_taken': round(break_taken), 'break_count': sum(len(sh['breaks']) for sh in grp),
                 'away_minutes': round(away), 'segment_count': len(grp),
+                'paid_windows': ([[sh['login'].isoformat(), sh['logout'].isoformat()] for sh in grp if sh['logout']]
+                                 if (unsched_pay.get('overtime_hours') or 0) > 0 else []),
                 'gross_hours': round(gross,2) if gross is not None else None,
                 'net_hours': round(net,2) if net is not None else None,
                 'late_minutes': None, 'early_out_minutes': None, 'net_variance': None,
@@ -16264,9 +16271,16 @@ def _time_report_data(date_from, date_to, employee='', grace=5, source='auto'):
                 _late = _av.get('late_to_phone_minutes') or 0.0
                 _early = _av.get('early_off_phone_minutes') or 0.0
 
+                _wins = [(_dtx.fromisoformat(_a), _dtx.fromisoformat(_b)) for _a, _b in (_row.get('paid_windows') or [])]
                 _counted, _ignored = [], 0.0
                 for _g in (_av.get('gaps') or []):
-                    _mins = _g['minutes']
+                    # only the part of the gap that falls in PAID time counts:
+                    # time logged out, or outside the scheduled block, is
+                    # already unpaid and must not be taken off a second time
+                    _g0, _g1 = _dtx.fromisoformat(_g['from']), _dtx.fromisoformat(_g['to'])
+                    _mins = round(sum(max(0.0, (min(_g1, _b) - max(_g0, _a)).total_seconds() / 60.0) for _a, _b in _wins), 1)
+                    if _mins <= 0:
+                        continue
                     _at_start = _g['from'] == _ai or abs(
                         (_dtx.fromisoformat(_g['from']) - _dtx.fromisoformat(_ai)).total_seconds()) < 90
                     # the start gap gets the grace allowance (a phone takes a
@@ -16279,7 +16293,9 @@ def _time_report_data(date_from, date_to, employee='', grace=5, source='auto'):
                         _ignored += _mins
                         continue
                     _where = 'start' if _at_start else ('end' if _at_end else 'middle')
-                    _counted.append({**_g, 'deducted_minutes': round(_charge, 1),
+                    _ov = [(max(_g0, _a), min(_g1, _b)) for _a, _b in _wins if min(_g1, _b) > max(_g0, _a)]
+                    _counted.append({**_g, 'from': _ov[0][0].isoformat(), 'to': _ov[-1][1].isoformat(),
+                                     'minutes': _mins, 'deducted_minutes': round(_charge, 1),
                                      'at_shift_start': _at_start, 'where': _where})
                 _ded = round(sum(_g['deducted_minutes'] for _g in _counted), 1)
 
@@ -17117,7 +17133,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'payroll-fix-4'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'payroll-fix-5'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
