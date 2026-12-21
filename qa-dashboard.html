@@ -1330,6 +1330,8 @@ input[type="checkbox"]:focus-visible{ box-shadow:0 0 0 3px rgba(123,108,246,.2);
     </div>
   </div>
   </div>
+<div id="pr-side" onclick="prOpen()" title="Something not working? Tell us — with screenshots"
+     style="display:none;margin:6px 14px 0;padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;font-weight:600;color:var(--text2);cursor:pointer;text-align:center;">⚠ Report a problem</div>
 <div class="sidebar-footer">
     <div class="avatar" id="sidebar-avatar">DV</div>
     <div>
@@ -19309,8 +19311,8 @@ function showCallFlagPopup(callId, agentName, status, flagTitle, flagDesc, dateS
 function exportReport(){showToast('📊 Export coming soon!');}
 </script>
 <!-- ⚠ Report a problem: on every page, for everyone signed in -->
-<button id="pr-fab" onclick="prOpen()" title="Something not working? Tell us — with screenshots"
-  style="position:fixed;right:18px;bottom:18px;z-index:9000;display:none;background:var(--surface,#1b1f33);color:var(--text,#fff);border:1px solid var(--border,#444);border-radius:22px;padding:8px 14px;font-size:12.5px;font-weight:600;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.25);">⚠ Report a problem</button>
+<button id="pr-fab" onclick="prOpen()" title="Report a problem" aria-label="Report a problem"
+  style="position:fixed;left:10px;bottom:10px;z-index:9000;display:none;width:34px;height:34px;background:var(--surface,#1b1f33);color:var(--text,#fff);border:1px solid var(--border,#444);border-radius:50%;font-size:15px;cursor:pointer;opacity:.75;box-shadow:0 2px 8px rgba(0,0,0,.25);">⚠</button>
 <div id="pr-modal" style="display:none;position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.45);align-items:center;justify-content:center;">
   <div class="card" style="width:min(560px,94vw);max-height:92vh;overflow:auto;padding:18px 20px;">
     <div style="display:flex;align-items:center;"><h2 class="payh" style="margin:0;">⚠ Report a problem</h2>
@@ -19344,7 +19346,11 @@ function exportReport(){showToast('📊 Export coming soon!');}
 let prFiles = [], PR_ROWS = [];
 function prShowFab(){
   const signedIn = (typeof portalTicket !== 'undefined' && portalTicket) || (typeof getToken === 'function' && getToken());
-  const fab = document.getElementById('pr-fab'); if(fab) fab.style.display = signedIn ? '' : 'none';
+  // on a computer it sits in the left menu (it covered page buttons like "Finish" bottom-right);
+  // only on a phone-size screen, where the menu is folded away, a small ⚠ shows bottom-left
+  const small = window.innerWidth < 900;
+  const side = document.getElementById('pr-side'); if(side) side.style.display = signedIn ? '' : 'none';
+  const fab = document.getElementById('pr-fab'); if(fab) fab.style.display = signedIn && small ? '' : 'none';
 }
 setInterval(prShowFab, 3000); document.addEventListener('DOMContentLoaded', prShowFab);
 function prOpen(){

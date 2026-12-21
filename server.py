@@ -1532,6 +1532,20 @@ def require_manager(f):
     return decorated
 
 
+def require_manager_or_portal(f):
+    """Pay & schedule pages: a manager/admin signed in to the old dashboard, OR a CMS (portal) manager/admin.
+    Before Dec 20 2026 these took only the old sign-in, so on cms.myhellodesk.com the rates, schedules
+    and overtime periods never loaded (Payroll "stuck loading", Employees with no rates)."""
+    from functools import wraps
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        p = _portal_user(request.headers.get('X-Portal-Ticket', ''))
+        if p and (p.get('m') or p.get('a')):
+            return f(*args, **kwargs)
+        return require_manager(f)(*args, **kwargs)
+    return decorated
+
+
 def _portal_ticket(user, minutes=600):
     import time
     now = int(time.time())
@@ -5150,7 +5164,7 @@ def _purge_expired_skinblock_images():
         print(f"[skinblock] purge failed: {str(e)[:120]}")
 
 @app.route('/api/shift-adjustments', methods=['GET'])
-@require_manager
+@require_manager_or_portal
 def get_shift_adjustments():
     date_from = request.args.get('date_from', '')
     date_to = request.args.get('date_to', '')
@@ -5166,7 +5180,7 @@ def get_shift_adjustments():
     return jsonify({'adjustments': rows})
 
 @app.route('/api/shift-adjustments', methods=['POST'])
-@require_manager
+@require_manager_or_portal
 def save_shift_adjustment():
     """
     Override the clocked times for one shift. The raw clocker data is never changed —
@@ -5209,7 +5223,7 @@ def save_shift_adjustment():
     return jsonify(row)
 
 @app.route('/api/shift-adjustments/<int:adj_id>', methods=['DELETE'])
-@require_manager
+@require_manager_or_portal
 def delete_shift_adjustment(adj_id):
     """Revert to the original clocked times."""
     conn = get_db(); c = conn.cursor()
@@ -5218,7 +5232,7 @@ def delete_shift_adjustment(adj_id):
     return jsonify({'success': True})
 
 @app.route('/api/agent-rates', methods=['GET'])
-@require_manager
+@require_manager_or_portal
 def get_agent_rates():
     """Full rate history, newest first, so the UI can show past and scheduled changes."""
     conn = get_db(); c = conn.cursor(cursor_factory=RealDictCursor)
@@ -5228,7 +5242,7 @@ def get_agent_rates():
     return jsonify({'rates': rows})
 
 @app.route('/api/agent-rates', methods=['POST'])
-@require_manager
+@require_manager_or_portal
 def save_agent_rate():
     """
     Add a rate for an agent, effective from a given date/time.
@@ -5250,7 +5264,7 @@ def save_agent_rate():
     return jsonify(row)
 
 @app.route('/api/agent-rates/<int:rate_id>', methods=['DELETE'])
-@require_manager
+@require_manager_or_portal
 def delete_agent_rate(rate_id):
     conn = get_db(); c = conn.cursor()
     c.execute('DELETE FROM agent_rates WHERE id=%s', (rate_id,))
@@ -5258,7 +5272,7 @@ def delete_agent_rate(rate_id):
     return jsonify({'success': True})
 
 @app.route('/api/ot-periods', methods=['GET'])
-@require_manager
+@require_manager_or_portal
 def get_ot_periods():
     conn = get_db(); c = conn.cursor(cursor_factory=RealDictCursor)
     c.execute('SELECT * FROM ot_multiplier_periods ORDER BY starts_at DESC')
@@ -5267,7 +5281,7 @@ def get_ot_periods():
     return jsonify({'periods': rows, 'default_multiplier': DEFAULT_OT_MULTIPLIER})
 
 @app.route('/api/ot-periods', methods=['POST'])
-@require_manager
+@require_manager_or_portal
 def create_ot_period():
     """Declare a special overtime rate. ends_at null = 'until further notice'."""
     user = current_user()
@@ -5284,7 +5298,7 @@ def create_ot_period():
     return jsonify(row)
 
 @app.route('/api/ot-periods/<int:pid>/end', methods=['POST'])
-@require_manager
+@require_manager_or_portal
 def end_ot_period(pid):
     """Close an open-ended special rate ('further notice' has arrived)."""
     d = request.json or {}
@@ -5297,7 +5311,7 @@ def end_ot_period(pid):
     return jsonify(dict(row))
 
 @app.route('/api/ot-periods/<int:pid>', methods=['DELETE'])
-@require_manager
+@require_manager_or_portal
 def delete_ot_period(pid):
     conn = get_db(); c = conn.cursor()
     c.execute('DELETE FROM ot_multiplier_periods WHERE id=%s', (pid,))
@@ -5305,7 +5319,7 @@ def delete_ot_period(pid):
     return jsonify({'success': True})
 
 @app.route('/api/recurring-schedules', methods=['GET'])
-@require_manager
+@require_manager_or_portal
 def get_recurring_schedules():
     conn = get_db()
     c = conn.cursor(cursor_factory=RealDictCursor)
@@ -5315,7 +5329,7 @@ def get_recurring_schedules():
     return jsonify({'recurring': rows})
 
 @app.route('/api/recurring-schedules', methods=['POST'])
-@require_manager
+@require_manager_or_portal
 def save_recurring_schedule():
     """
     Save one weekday of an agent's permanent weekly schedule.
@@ -5349,7 +5363,7 @@ def save_recurring_schedule():
     return jsonify(row)
 
 @app.route('/api/recurring-schedules/bulk', methods=['POST'])
-@require_manager
+@require_manager_or_portal
 def save_recurring_bulk():
     """
     Save a full week for one agent in a single call.
@@ -5377,7 +5391,7 @@ def save_recurring_bulk():
     return jsonify({'success': True, 'saved': len(days)})
 
 @app.route('/api/recurring-schedules/<int:rec_id>', methods=['DELETE'])
-@require_manager
+@require_manager_or_portal
 def delete_recurring_schedule(rec_id):
     conn = get_db(); c = conn.cursor()
     c.execute('DELETE FROM recurring_schedules WHERE id=%s', (rec_id,))
@@ -5649,7 +5663,7 @@ def _sync_left_firm_removals(force=False):
 
 
 @app.route('/api/schedules/remove-person', methods=['POST'])
-@require_manager
+@require_manager_or_portal
 def schedule_remove_person():
     """Take someone who has left off the schedule from a date (today unless
     given). Nothing before that date changes, so payroll already worked out is
@@ -5685,7 +5699,7 @@ def _week_start(d):
 
 
 @app.route('/api/week-schedules', methods=['GET'])
-@require_manager
+@require_manager_or_portal
 def get_week_schedules():
     """
     Schedules for one specific week. Returns the week's own rows plus the default
@@ -5725,7 +5739,7 @@ def get_week_schedules():
 
 
 @app.route('/api/week-schedules/bulk', methods=['POST'])
-@require_manager
+@require_manager_or_portal
 def save_week_schedule():
     """Replace one agent's schedule for one week. Past weeks are untouched."""
     d = request.json or {}
@@ -5761,7 +5775,7 @@ def save_week_schedule():
 
 
 @app.route('/api/week-schedules/copy', methods=['POST'])
-@require_manager
+@require_manager_or_portal
 def copy_week_schedule():
     """
     Fill a week from the previous week (or any chosen source week). Agents already
@@ -5840,7 +5854,7 @@ def copy_week_schedule():
 
 
 @app.route('/api/week-schedules', methods=['DELETE'])
-@require_manager
+@require_manager_or_portal
 def delete_week_schedule():
     """Drop a week's custom rows so that week falls back to the default pattern."""
     ws = request.args.get('week_start', '')
@@ -5864,7 +5878,7 @@ def delete_week_schedule():
 
 
 @app.route('/api/schedules', methods=['GET'])
-@require_manager
+@require_manager_or_portal
 def get_schedules():
     date_from = request.args.get('date_from', '')
     date_to = request.args.get('date_to', '')
@@ -5882,7 +5896,7 @@ def get_schedules():
     return jsonify({'schedules': rows})
 
 @app.route('/api/schedules', methods=['POST'])
-@require_manager
+@require_manager_or_portal
 def save_schedule():
     """Create or update a scheduled shift. Body: employee_name, shift_date,
     scheduled_in (ISO), scheduled_out (ISO), break_minutes."""
@@ -5909,7 +5923,7 @@ def save_schedule():
     return jsonify(row)
 
 @app.route('/api/schedules/<int:sched_id>', methods=['DELETE'])
-@require_manager
+@require_manager_or_portal
 def delete_schedule(sched_id):
     conn = get_db(); c = conn.cursor()
     c.execute('DELETE FROM agent_schedules WHERE id=%s', (sched_id,))
@@ -5917,7 +5931,7 @@ def delete_schedule(sched_id):
     return jsonify({'success': True})
 
 @app.route('/api/clocker-upload', methods=['POST'])
-@require_manager
+@require_manager_or_portal
 def clocker_upload():
     """
     Accepts parsed clocker rows from the CMS export.
@@ -16281,7 +16295,7 @@ def _time_report_data(date_from, date_to, employee='', grace=5, source='auto'):
     })
 
 @app.route('/api/clocker-employees', methods=['GET'])
-@require_manager
+@require_manager_or_portal
 def clocker_employees():
     """Distinct employee names seen in uploaded clocker data — for the schedule dropdown."""
     conn = get_db(); c = conn.cursor()
@@ -17012,7 +17026,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'sms-delivery-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'sms-delivery-2'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
@@ -17144,6 +17158,9 @@ PORTAL_ALLOWED_PREFIXES = (
     '/api/cms-db/', '/api/connections', '/static/', '/favicon',
     # "⚠ Report a problem" (every agent) and Blocked Numbers (managers) — each route checks who may use it
     '/api/problem-reports', '/api/blocked-callers', '/api/sms/receipts',
+    # pay & schedules (managers/admins — each route checks)
+    '/api/shift-adjustments', '/api/agent-rates', '/api/ot-periods', '/api/recurring-schedules',
+    '/api/schedules', '/api/week-schedules', '/api/clocker-upload', '/api/clocker-employees',
 )
 
 
