@@ -1,3 +1,4 @@
+import re
 import json
 """
 Writing back to the CMS.
@@ -5101,6 +5102,147 @@ def number_campaign_action(number, action, who, tcr=None, reason=None):
     return out
 
 
+# ── Delivery receipts from BulkVS ────────────────────────────────────────
+# A ✓ after sending only means BulkVS ACCEPTED the text. When "Delivery Receipt"
+# is switched on for our webhook in the BulkVS portal, BulkVS later posts whether
+# the carrier delivered it. BulkVS does not document that notice, so it is read
+# defensively (RefId / MessageId / Id, or the carrier style "id:… stat:DELIVRD
+# err:000"), and every raw notice is kept so the format can be checked.
+_RCPT_READY = {'ok': False}
+
+
+def _rcpt_table(conn, c):
+    if _RCPT_READY['ok']:
+        return
+    c.execute("""CREATE TABLE IF NOT EXISTS sms_receipts (
+                    id BIGSERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    ref TEXT, status TEXT, detail TEXT, to_num TEXT, from_num TEXT, raw JSONB)""")
+    c.execute('CREATE INDEX IF NOT EXISTS sms_receipts_ref ON sms_receipts (ref)')
+    c.execute('CREATE INDEX IF NOT EXISTS sms_receipts_at ON sms_receipts (at)')
+    conn.commit()
+    _RCPT_READY['ok'] = True
+
+
+def _flat(d):
+    """{lowercase key without _ or -: value} for every key, one level deep."""
+    out = {}
+    for k, v in (d or {}).items():
+        out[re.sub(r'[_\-\s]', '', str(k)).lower()] = v
+    return out
+
+
+def receipt_from(d):
+    """If this webhook body is a delivery notice (not a customer's text), return what it says, else None."""
+    if not isinstance(d, dict):
+        return None
+    f = _flat(d)
+    text = str(f.get('message') or f.get('text') or f.get('body') or '')
+    dlr = None
+    for k in ('deliveryreceipt', 'dlr', 'dlrstatus', 'deliverystatus', 'messagestatus', 'status'):
+        if f.get(k) not in (None, '', [], {}):
+            dlr = f.get(k)
+            break
+    carrier_style = re.search(r'\bid:\s*\S+.*\bstat:\s*\w+', text, re.I | re.S)
+    is_receipt = carrier_style or (dlr is not None and not text.strip()) or \
+        (isinstance(dlr, (str, bool)) and str(f.get('type') or f.get('event') or '').lower().find('receipt') >= 0)
+    if not is_receipt:
+        return None
+    raw = text if carrier_style else (dlr if not isinstance(dlr, bool) else ('DELIVRD' if dlr else 'UNDELIV'))
+    raws = raw if isinstance(raw, str) else str(raw)
+    m = re.search(r'stat:\s*(\w+)', raws, re.I)
+    word = m.group(1) if m else raws
+    if re.search(r'DELIVRD|DELIVERED|^SUCCESS$|^OK$', word, re.I):
+        status = 'delivered'
+    elif re.search(r'UNDELIV|REJECT|EXPIRED|FAIL|DELETED|UNKNOWN|ERR|BLOCK|INVALID', word, re.I):
+        status = 'failed'
+    else:
+        status = 'sent'
+    ref = None
+    for k in ('refid', 'messageid', 'msgid', 'id', 'smsid'):
+        if f.get(k):
+            ref = str(f.get(k)).strip()
+            break
+    if not ref:
+        m2 = re.search(r'\bid:\s*(\S+)', raws, re.I)
+        ref = m2.group(1) if m2 else None
+    err = re.search(r'err:\s*(\w+)', raws, re.I)
+    detail = word if not err or err.group(1) in ('000', '0') else '%s (error %s)' % (word, err.group(1))
+    for k in ('reason', 'errordescription', 'error', 'description'):
+        if f.get(k) and status == 'failed':
+            detail = '%s — %s' % (detail, str(f.get(k))[:160])
+            break
+    to = f.get('to') or f.get('destination') or ''
+    if isinstance(to, list):
+        to = to[0] if to else ''
+    return {'ref': ref, 'status': status, 'detail': str(detail)[:200],
+            'to': _ten(to) if to else None, 'from': _ten(f.get('from') or f.get('source') or '') or None}
+
+
+def record_receipt(d):
+    """Save a delivery notice. Returns what it said, or None if the body is not one."""
+    r = receipt_from(d)
+    if not r:
+        return None
+    import json as _json
+    from server import get_db
+    conn = get_db(); c = conn.cursor()
+    _rcpt_table(conn, c)
+    c.execute("""INSERT INTO sms_receipts (ref, status, detail, to_num, from_num, raw)
+                 VALUES (%s, %s, %s, %s, %s, %s)""",
+              (r['ref'], r['status'], r['detail'], r['to'], r['from'], _json.dumps(d, default=str)[:4000]))
+    conn.commit(); conn.close()
+    return r
+
+
+def delivery_for(sends):
+    """{event id: {'status','detail','at'}} for send events — matched by the reference BulkVS gave,
+    or, when a notice has no reference, by the same two numbers soon after the send."""
+    from server import get_db
+    sends = [e for e in sends if e.get('kind') == 'send' and e.get('ok')]
+    if not sends:
+        return {}
+    conn = get_db(); c = conn.cursor()
+    _rcpt_table(conn, c)
+    out = {}
+    refs = list({str((e.get('detail') or {}).get('ref')) for e in sends if (e.get('detail') or {}).get('ref')})
+    by_ref = {}
+    if refs:
+        c.execute("""SELECT DISTINCT ON (ref) ref, status, detail, at FROM sms_receipts
+                     WHERE ref = ANY(%s) ORDER BY ref, (status = 'sent'), at DESC""", (refs,))
+        for r in c.fetchall():
+            by_ref[r[0]] = {'status': r[1], 'detail': r[2], 'at': r[3].isoformat() if r[3] else None}
+    for e in sends:
+        ref = (e.get('detail') or {}).get('ref')
+        if ref and str(ref) in by_ref:
+            out[e['id']] = by_ref[str(ref)]
+    left = [e for e in sends if e['id'] not in out and (e.get('detail') or {}).get('to')]
+    if left:
+        oldest = min(e['at'] for e in left if e.get('at'))
+        c.execute("""SELECT status, detail, at, to_num, from_num FROM sms_receipts
+                     WHERE ref IS NULL AND at >= %s::timestamptz ORDER BY at""", (oldest,))
+        loose = c.fetchall()
+        for e in left:
+            to, num = _ten((e.get('detail') or {}).get('to') or ''), e.get('number')
+            for r in loose:
+                if r[2] and r[2].isoformat() >= (e.get('at') or '') and to in (r[3], r[4]) and (not num or num in (r[3], r[4])):
+                    out[e['id']] = {'status': r[0], 'detail': r[1], 'at': r[2].isoformat()}
+                    break
+    conn.close()
+    return out
+
+
+def recent_receipts(limit=50):
+    """The newest raw delivery notices, for checking BulkVS's format."""
+    from server import get_db
+    conn = get_db(); c = conn.cursor()
+    _rcpt_table(conn, c)
+    c.execute("SELECT at, ref, status, detail, to_num, from_num, raw FROM sms_receipts ORDER BY id DESC LIMIT %s", (int(limit),))
+    rows = [{'at': r[0].isoformat(), 'ref': r[1], 'status': r[2], 'detail': r[3], 'to': r[4], 'from': r[5], 'raw': r[6]}
+            for r in c.fetchall()]
+    conn.close()
+    return rows
+
+
 def sms_log(number=None, kind=None, limit=300, before=None):
     """The texting log, newest first, plus how long registration has taken.
     `before` (an event id) gives the next, older page."""
@@ -5131,6 +5273,13 @@ def sms_log(number=None, kind=None, limit=300, before=None):
                  FROM sms_events WHERE kind = 'send' AND at > NOW() - INTERVAL '7 days'""")
     sends = c.fetchone()
     conn.close()
+    try:
+        got = delivery_for(rows)
+        for e in rows:
+            if e['id'] in got:
+                e['detail'] = dict(e['detail'] or {}, delivery=got[e['id']])
+    except Exception as ex:
+        print('[sms log] receipts: ' + str(ex)[:160])
     def _sum(m):
         return {'count': len(m), 'shortest': m[0], 'longest': m[-1], 'middle': m[len(m) // 2]} if m else None
     timing = _sum(mins)

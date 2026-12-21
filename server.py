@@ -9070,6 +9070,20 @@ def bulkvs_inbound(secret):
     if not want or not hmac.compare_digest(secret, want):
         return jsonify({'error': 'not found'}), 404
     d = request.get_json(silent=True) or request.form.to_dict() or {}
+    # a delivery notice for a text WE sent — never saved as a customer's text
+    import cms_write
+    try:
+        is_receipt = bool(cms_write.receipt_from(d))
+    except Exception:
+        is_receipt = False
+    if is_receipt:
+        try:
+            rc = cms_write.record_receipt(d)
+            print('[sms-dlr] ref=%s %s %s' % (rc.get('ref'), rc.get('status'), rc.get('detail')), flush=True)
+            return jsonify({'ok': True, 'receipt': True})
+        except Exception as e:
+            print('[sms-dlr] not saved: %s · %s' % (str(e)[:160], json.dumps(d, default=str)[:300]), flush=True)
+            return jsonify({'error': 'receipt not saved'}), 500     # BulkVS tries again; never saved as a text
     to = d.get('To') or d.get('to') or ''
     if isinstance(to, list):
         to = to[0] if to else ''
@@ -13739,6 +13753,8 @@ def customer_profile_route(account_id):
     import cms_db
     try:
         out = cms_db.customer_profile(account_id)
+        if isinstance(out, dict) and out.get('sms'):
+            _texts_delivery(account_id, out['sms'])
     except Exception as e:
         return jsonify({'error': str(e)[:240]}), 400
     # How much a customer has paid over the years is for managers and admins.
@@ -13770,6 +13786,58 @@ def customer_texts_delete(account_id):
         return jsonify({'ok': False, 'error': str(e)[:240]}), 400
 
 
+def _texts_delivery(account_id, sms):
+    """Puts ✓ delivered / ✗ failed on the texts WE sent: each sent text is matched to the send in the texting
+    log (same customer, same number, within 3 minutes) and that send's delivery notice from BulkVS."""
+    try:
+        import cms_write
+        outs = [m for m in (sms or []) if str(m.get('direction') or '').lower() == 'out' and m.get('when')]
+        if not outs:
+            return sms
+        conn = get_db(); c = conn.cursor()
+        c.execute("""SELECT id, at, kind, number, ok, detail FROM sms_events
+                     WHERE kind = 'send' AND account_id = %s AND at > NOW() - INTERVAL '60 days'
+                     ORDER BY at DESC LIMIT 600""", (int(account_id),))
+        sends = [{'id': r[0], 'at': r[1].isoformat(), 'kind': r[2], 'number': r[3], 'ok': r[4], 'detail': r[5] or {}, '_t': r[1]}
+                 for r in c.fetchall()]
+        conn.close()
+        got = cms_write.delivery_for(sends)
+        if not got:
+            return sms
+        from datetime import timezone
+        for m in outs:
+            try:
+                when = datetime.fromisoformat(str(m['when']).replace('Z', '+00:00'))
+            except Exception:
+                continue
+            to = ''.join(ch for ch in str(m.get('from_to') or '') if ch.isdigit())[-10:]
+            best = None
+            for e in sends:
+                if e['id'] not in got or ''.join(ch for ch in str(e['detail'].get('to') or '') if ch.isdigit())[-10:] != to:
+                    continue
+                t = e['_t']
+                w = when if when.tzinfo else when.replace(tzinfo=t.tzinfo)
+                gap = abs((t - w).total_seconds())
+                if when.tzinfo is None:          # the CMS keeps New York time without a zone: try both readings
+                    gap = min(gap, abs((t.astimezone(timezone.utc).replace(tzinfo=None) - when).total_seconds()),
+                              *[abs((t.replace(tzinfo=None) - when).total_seconds() - h * 3600) for h in (4, 5)])
+                if gap <= 180 and (best is None or gap < best[0]):
+                    best = (gap, got[e['id']])
+            if best:
+                m['delivery'] = best[1]
+    except Exception as e:
+        print('[texts] delivery: ' + str(e)[:160], flush=True)
+    return sms
+
+
+@app.route('/api/sms/receipts', methods=['GET'])
+@portal_admin_only
+def sms_receipts_route():
+    """The newest delivery notices from BulkVS, raw — to check their format."""
+    import cms_write
+    return jsonify({'receipts': cms_write.recent_receipts(int(request.args.get('limit') or 50))})
+
+
 @app.route('/api/customers/<int:account_id>/texts/latest', methods=['GET'])
 @portal_or_manager
 def customer_texts_latest(account_id):
@@ -13780,8 +13848,9 @@ def customer_texts_latest(account_id):
         if contact:
             # one whole conversation — for people whose messages are older than
             # the newest 300 the tab loads
-            return jsonify({'sms': cms_db.contact_texts(account_id, contact), 'contact': contact})
+            return jsonify({'sms': _texts_delivery(account_id, cms_db.contact_texts(account_id, contact)), 'contact': contact})
         sms, contacts = cms_db.account_texts(account_id, with_contacts=True)
+        _texts_delivery(account_id, sms)
         return jsonify({'sms': sms, 'sms_contacts': contacts if len(sms) >= 250 else None})
     except Exception as e:
         return jsonify({'error': str(e)[:240]}), 400
@@ -16943,7 +17012,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'card-phone-3'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'sms-delivery-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
@@ -17074,7 +17143,7 @@ PORTAL_ALLOWED_PREFIXES = (
     '/skinblock', '/skinblock2', '/skinblock3', '/models/', '/sbassets', '/api/skinblock', '/api/texts/',
     '/api/cms-db/', '/api/connections', '/static/', '/favicon',
     # "⚠ Report a problem" (every agent) and Blocked Numbers (managers) — each route checks who may use it
-    '/api/problem-reports', '/api/blocked-callers',
+    '/api/problem-reports', '/api/blocked-callers', '/api/sms/receipts',
 )
 
 

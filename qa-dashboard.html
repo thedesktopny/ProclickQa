@@ -8076,7 +8076,7 @@ function slogRows(events, showNumber){
     <table class="data-table" style="font-size:12px;"><thead><tr><th>When</th>${showNumber ? '<th>Number</th>' : ''}<th>What happened</th><th>By</th><th>Result</th></tr></thead><tbody>
     ${events.map(e => { const d = e.detail || {};
       const res = e.ok === false ? `<span style="color:var(--red)">✗ ${esc(String(d.error || 'failed').slice(0, 140))}</span>`
-                : e.ok === true ? `<span style="color:var(--green)">✓</span>${d.ref ? ' <span style="color:var(--text3)">ref ' + esc(String(d.ref).slice(0, 14)) + '</span>' : ''}${d.unconfirmed ? ' (not confirmed)' : ''}${d.save_warning ? `<div style="font-size:11px;color:var(--yellow);">${esc(String(d.save_warning).slice(0, 160))}</div>` : ''}` : '<span style="color:var(--text3)">…</span>';
+                : e.ok === true ? `<span style="color:var(--green)">✓</span>${d.ref ? ' <span style="color:var(--text3)">ref ' + esc(String(d.ref).slice(0, 14)) + '</span>' : ''}${smsDeliv(d.delivery)}${d.unconfirmed ? ' (not confirmed)' : ''}${d.save_warning ? `<div style="font-size:11px;color:var(--yellow);">${esc(String(d.save_warning).slice(0, 160))}</div>` : ''}` : '<span style="color:var(--text3)">…</span>';
       return `<tr><td style="white-space:nowrap;font-variant-numeric:tabular-nums;">${new Date(e.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'})}</td>
         ${showNumber ? `<td style="white-space:nowrap;">${e.number ? `<a href="#" style="color:var(--accent)" onclick="document.getElementById('nm-number').value='${e.number}';nmLookup('${e.number}');window.scrollTo({top:0,behavior:'smooth'});return false;">${esc(e.number)}</a>` : ''}</td>` : ''}
         <td>${slogWhat(e)}${d.why ? `<div style="font-size:11px;color:var(--text3);">${esc(d.why)}</div>` : ''}</td>
@@ -14416,7 +14416,7 @@ function cuTab(which){
                onerror="this.replaceWith(Object.assign(document.createElement('a'),{href:'${esc(m.media)}',target:'_blank',textContent:'picture (open in a new tab)',style:'color:inherit;text-decoration:underline;font-size:11px'}))"
                style="max-width:100%;max-height:260px;border-radius:9px;display:block;cursor:zoom-in;"></div>`
           : `<div><a href="${esc(m.media)}" target="_blank" style="color:inherit;text-decoration:underline;font-size:11px;">attachment</a></div>`) : ''}
-        <div class="sx-time">${cuWhen(m.when)}</div></div></div>`;
+        <div class="sx-time">${cuWhen(m.when)}${m.direction === 'Out' ? smsDeliv(m.delivery, true) : ''}</div></div></div>`;
     body.innerHTML = `
       ${!canText ? `<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;font-size:12.5px;">
           <span style="color:var(--yellow)">This account has no texting number, so messages can be read but not sent.</span>
@@ -14839,6 +14839,14 @@ async function scByPhone(btn){
   }
   btn.disabled = false; btn.textContent = label;
   const keep = st.textContent; await scLoad(); const st2 = document.getElementById('sc-phone'); if(st2) st2.textContent = keep;
+}
+// delivery notice from BulkVS on a text we sent: ✓✓ delivered / ✗ not delivered (+ the carrier's reason)
+function smsDeliv(x, small){
+  if(!x) return '';
+  const at = x.at ? new Date(x.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) : '';
+  if(x.status === 'delivered') return ` <span title="Delivered to the phone · ${esc(at)}" style="color:var(--green);font-weight:600;">✓✓ delivered</span>`;
+  if(x.status === 'failed') return ` <span title="${esc(x.detail || '')} · ${esc(at)}" style="color:var(--red);font-weight:600;">✗ not delivered${small ? '' : ' — ' + esc(String(x.detail || '').slice(0, 80))}</span>`;
+  return ` <span title="${esc(x.detail || '')}" style="color:var(--text3);">· ${esc(String(x.detail || x.status).slice(0, 30))}</span>`;
 }
 async function ssnStatus(){
   if(!cuData) return;
