@@ -15502,13 +15502,14 @@ def _availability_for_shift(conn, ext, emp_id, start, end, interval, snaps=None)
     measured_from = segs[0][0]
 
     def _reason(p, m):
-        if not p:
+        # ONLY a phone that is not connected (MicroSIP not registered on the
+        # phone server - phone_status 0) is taken off pay. DND and "not active
+        # in CMS" are shown but never deducted (David, Dec 21 2026). A phone
+        # that is off during a CMS break is not counted either: break time is
+        # already out of net hours.
+        if not p and m != 2:
             return 'phone offline'
-        if m == 3:
-            return 'DND'
-        if m == 0:
-            return 'not active in CMS'
-        return None                      # 1 = available, 2 = break (already out of net hours)
+        return None
 
     mins = lambda a, b: (b - a).total_seconds() / 60.0
     av = sum(mins(a, b) for a, b, p, m in segs if p and m == 1)
@@ -16308,8 +16309,7 @@ def _time_report_data(date_from, date_to, employee='', grace=5, source='auto'):
                     def _hm(iso):
                         _t = _dtx.fromisoformat(iso)
                         return _t.strftime('%I:%M %p').lstrip('0')
-                    _why = {'phone offline': 'phone off', 'DND': 'DND',
-                            'not active in CMS': 'not active in CMS', 'mixed': 'phone off / DND / not active'}
+                    _why = {'phone offline': 'MicroSIP not connected'}
                     _row.setdefault('issues', []).append(
                         "Off the phone %.0f min, taken off pay: %s"
                         % (_ded, '; '.join('%s\u2013%s %s (%.0fm)' % (_hm(_g['from']), _hm(_g['to']),
@@ -17117,7 +17117,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'payroll-fix-3'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'payroll-fix-4'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
