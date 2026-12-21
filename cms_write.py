@@ -5137,12 +5137,17 @@ def receipt_from(d):
         return None
     f = _flat(d)
     text = str(f.get('message') or f.get('text') or f.get('body') or '')
+    try:                                   # BulkVS sends the notice URL-encoded ("id%3A3153…+stat%3ADELIVRD")
+        from urllib.parse import unquote_plus
+        text = unquote_plus(text)
+    except Exception:
+        pass
     dlr = None
     for k in ('deliveryreceipt', 'dlr', 'dlrstatus', 'deliverystatus', 'messagestatus', 'status'):
         if f.get(k) not in (None, '', [], {}):
             dlr = f.get(k)
             break
-    carrier_style = re.search(r'\bid:\s*\S+.*\bstat:\s*\w+', text, re.I | re.S)
+    carrier_style = re.search(r'^\s*id:\s*\S+.*\bstat:\s*\w+', text, re.I | re.S)
     is_receipt = carrier_style or (dlr is not None and not text.strip()) or \
         (isinstance(dlr, (str, bool)) and str(f.get('type') or f.get('event') or '').lower().find('receipt') >= 0)
     if not is_receipt:
@@ -5165,6 +5170,8 @@ def receipt_from(d):
     if not ref:
         m2 = re.search(r'\bid:\s*(\S+)', raws, re.I)
         ref = m2.group(1) if m2 else None
+    if ref and ref.isdigit():
+        ref = '%X' % int(ref)                 # 315350665 -> 12CBE889, the RefId the send got back
     err = re.search(r'err:\s*(\w+)', raws, re.I)
     detail = word if not err or err.group(1) in ('000', '0') else '%s (error %s)' % (word, err.group(1))
     for k in ('reason', 'errordescription', 'error', 'description'):
@@ -5194,6 +5201,40 @@ def record_receipt(d):
     return r
 
 
+def sweep_receipts_saved_as_texts():
+    """Dec 20 2026: for a few minutes BulkVS's delivery notices were saved as customers' texts
+    ("id:315350665 sub:001 dlvrd:001 … stat:DELIVRD err:000 text:Test"). Each one is moved into the
+    receipts table and its row removed from the conversation. Only rows that are exactly such a
+    notice (incoming, from Dec 20 2026 on) are touched."""
+    conn = cms_db._connect()
+    moved = 0
+    try:
+        cu = conn.cursor()
+        cu.execute("""SELECT Id, AccountSMSNumber, ContactNumber, message FROM SMSLog
+                      WHERE InOut = 'In' AND smsDate >= '2026-12-20'
+                        AND message LIKE 'id:%%' AND message LIKE '%%stat:%%' AND message LIKE '%%dlvrd:%%'""")
+        rows = cu.fetchall()
+        done = []
+        for rid, ours, theirs, msg in rows:
+            if not re.match(r'^\s*id:\s*\S+\s+sub:\s*\d+\s+dlvrd:', str(msg or ''), re.I):
+                continue
+            try:
+                record_receipt({'From': theirs, 'To': ours, 'Message': msg, 'swept_from_smslog': int(rid)})
+                done.append(int(rid))
+            except Exception as e:
+                print('[sms-dlr] sweep could not keep %s: %s' % (rid, str(e)[:120]))
+        if done:
+            cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
+            cu.execute('DELETE FROM SMSLog WHERE Id IN (%s)' % ','.join(['%s'] * len(done)), tuple(done))
+            conn.commit()
+            moved = len(done)
+    finally:
+        conn.close()
+    if moved:
+        print('[sms-dlr] moved %d delivery notices out of customer conversations' % moved, flush=True)
+    return moved
+
+
 def delivery_for(sends):
     """{event id: {'status','detail','at'}} for send events — matched by the reference BulkVS gave,
     or, when a notice has no reference, by the same two numbers soon after the send."""
@@ -5207,14 +5248,14 @@ def delivery_for(sends):
     refs = list({str((e.get('detail') or {}).get('ref')) for e in sends if (e.get('detail') or {}).get('ref')})
     by_ref = {}
     if refs:
-        c.execute("""SELECT DISTINCT ON (ref) ref, status, detail, at FROM sms_receipts
-                     WHERE ref = ANY(%s) ORDER BY ref, (status = 'sent'), at DESC""", (refs,))
+        c.execute("""SELECT DISTINCT ON (UPPER(ref)) UPPER(ref), status, detail, at FROM sms_receipts
+                     WHERE UPPER(ref) = ANY(%s) ORDER BY UPPER(ref), (status = 'sent'), at DESC""", ([x.upper() for x in refs],))
         for r in c.fetchall():
             by_ref[r[0]] = {'status': r[1], 'detail': r[2], 'at': r[3].isoformat() if r[3] else None}
     for e in sends:
         ref = (e.get('detail') or {}).get('ref')
-        if ref and str(ref) in by_ref:
-            out[e['id']] = by_ref[str(ref)]
+        if ref and str(ref).upper() in by_ref:
+            out[e['id']] = by_ref[str(ref).upper()]
     left = [e for e in sends if e['id'] not in out and (e.get('detail') or {}).get('to')]
     if left:
         oldest = min(e['at'] for e in left if e.get('at'))

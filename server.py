@@ -13844,6 +13844,20 @@ def _texts_delivery(account_id, sms):
     return sms
 
 
+def _sweep_receipts_later():
+    import cms_write
+    for wait in (20, 300):
+        time.sleep(wait)
+        try:
+            cms_write.sweep_receipts_saved_as_texts()
+        except Exception as e:
+            print('[sms-dlr] sweep: ' + str(e)[:160], flush=True)
+
+
+if os.getenv('CMS_DB_HOST'):
+    threading.Thread(target=_sweep_receipts_later, daemon=True, name='dlr-sweep').start()
+
+
 @app.route('/api/sms/receipts', methods=['GET'])
 @portal_admin_only
 def sms_receipts_route():
@@ -17026,7 +17040,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'sms-delivery-2'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'sms-delivery-3'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
