@@ -7836,6 +7836,12 @@ def _pi_parse(text):
             continue
         kept.append(t)
         i += 1
+    # "email password recovery phone 845…" - extra details written after the login and password
+    # without a colon (recovery phone / email, backup code, security answer, PIN…) are set aside
+    _extra = {'recovery', 'phone', 'cell', 'tel', 'backup', 'security', 'secret', 'question', 'answer',
+              'pin', 'dob', 'birthday', 'zip', 'alt', 'alternate', 'mobile'}
+    if len(kept) > 2 and kept[2].lower().strip('.:-()') in _extra:
+        kept = kept[:2]
     if len(kept) == 1:
         return None, None, ('only an email/phone, no password' if (email_re.fullmatch(kept[0]) or
                             _re.fullmatch(r'\+?[\d\-()]{7,}', kept[0])) else 'only one part (no login)')
@@ -17133,7 +17139,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'payroll-fix-5'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'logins-fix-2'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

@@ -14600,8 +14600,15 @@ function pvAsk(msg, ms){
     setTimeout(() => { if(pvPending[id]){ delete pvPending[id]; const cut = pvSawEmpty[id]; delete pvSawEmpty[id]; res(cut ? {} : null); } }, ms || 1500);
   });
 }
+// stores whose country sites share one login (amazon.com / amazon.ca) - the same fixed list as the vault's lock
+const PV_SITES = {'amazon': ['com', 'ca', 'co.uk', 'de', 'fr', 'it', 'es', 'nl', 'se', 'pl', 'co.jp', 'com.au', 'com.mx', 'com.br', 'in', 'sg', 'ae', 'sa', 'com.tr', 'eg', 'com.be', 'ie', 'co.za'], 'ebay': ['com', 'ca', 'co.uk', 'de', 'fr', 'it', 'es', 'ie', 'com.au', 'at', 'ch', 'nl', 'pl'], 'walmart': ['com', 'ca', 'com.mx'], 'costco': ['com', 'ca', 'co.uk', 'com.au', 'com.mx', 'co.jp'], 'bestbuy': ['com', 'ca'], 'homedepot': ['com', 'ca', 'com.mx'], 'staples': ['com', 'ca']};
+function pvBase(h){ const p = String(h||'').toLowerCase().split('.').filter(Boolean); const two = p.slice(-2).join('.');
+  return (/^(co|com|org|net|gov|ac|edu)\.[a-z]{2}$/.test(two) && p.length > 2) ? p.slice(-3).join('.') : two; }
+function pvSameCompany(a, b){ a = pvBase(a); b = pvBase(b); if(!a || a === b) return !!a;
+  const [la, ...ra] = a.split('.'), [lb, ...rb] = b.split('.'); const ok = PV_SITES[la] || [];
+  return la === lb && Array.isArray(ok) && ok.includes(ra.join('.')) && ok.includes(rb.join('.')); }
 function pvMatch(sites){
-  return (sites || []).find(site => pvOpenHosts.some(h => h === site || h.endsWith('.' + site)));
+  return (sites || []).find(site => pvOpenHosts.some(h => h === site || h.endsWith('.' + site) || pvSameCompany(site, h)));
 }
 function pvPaint(){
   document.querySelectorAll('.pv-btn').forEach(b => {
@@ -14890,7 +14897,7 @@ async function ssnFill(btn){
   st.dataset.keep = '1';
   st.innerHTML = !x ? '❌ The Secure Fill extension did not answer. Is it installed and allowed in Incognito?'
     : x.error ? '❌ ' + esc(x.error)
-    : !x.host ? '❌ The Secure Fill extension on this computer is too old for SSN — it updates by itself within a few hours.'
+    : !x.host ? '❌ The Secure Fill extension lost its link to this page (it was just updated) — press F5, then Fill SSN again.'
     : (x.filled ? '✅ Filled on <b>' + esc(x.host) + '</b> (shown as dots).' : '⚠️ Found the box on ' + esc(x.host) + ' but it did not keep it — right-click the box → <b>ProClick SSN</b>.');
   setTimeout(() => { delete st.dataset.keep; }, 15000);
 }
