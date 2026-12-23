@@ -7928,6 +7928,69 @@ def personal_info_site_name():
     return jsonify({'ok': True, 'name': name, 'site': site})
 
 
+# ─── THE CUSTOMER ALLOWS EACH USE (testing: managers/admins) ─────────────────
+# Sign in / Use on a live call: the customer hears "your agent would like to sign in
+# to … press 1 to allow". The VAULT decides (it refuses the ticket until then); the
+# CMS only passes on who is asking, and moves the call to the question.
+def _is_mgr():
+    p = _portal_user(request.headers.get('X-Portal-Ticket', ''))
+    if p:
+        return bool(p.get('m') or p.get('a'))
+    user = get_token_user(get_request_token())
+    return bool((user and user.get('role') in ('admin', 'manager')) or session.get('logged_in'))
+
+
+def _permission_body(account_id):
+    """What the vault needs to know to check the customer's permission."""
+    d = request.get_json(silent=True) or {}
+    return {'manager': _is_mgr(), 'extension': _my_extension(), 'phones': _account_phones(account_id),
+            'permission_id': int(d.get('permission_id') or 0) or None, 'override': d.get('override') is True}
+
+
+def _ask_permission(account_id, kind, ref, site):
+    who = _who() or {}
+    ext = _my_extension()
+    if not ext:
+        return jsonify({'error': 'Your CMS profile has no phone extension, so your call cannot be found.'}), 400
+    try:
+        r = _vault_call('POST', '/api/cms/phone-pw-request', {'account_id': account_id, 'kind': kind, 'ref': ref, 'site': site,
+                        'agent': who.get('name'), 'extension': ext, 'phones': _account_phones(account_id)}, timeout=40)
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    return jsonify({'request_id': r.get('request_id'), 'account_id': account_id})
+
+
+@app.route('/api/personal-info/<int:info_id>/ask-permission', methods=['POST'])
+@portal_or_manager
+def personal_info_ask_permission(info_id):
+    import cms_db
+    try:
+        info = cms_db.personal_info(info_id)
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    sites = _pi_sites(info['title'])
+    if not sites:
+        return jsonify({'error': 'The website of this login is not known.'}), 400
+    return _ask_permission(info['account_id'], 'allow_login', 'pi:%d' % info_id, sites[0])
+
+
+@app.route('/api/customers/<int:account_id>/secure-cards/<int:card_id>/ask-permission', methods=['POST'])
+@portal_or_manager
+def secure_cards_ask_permission(account_id, card_id):
+    site = str((request.get_json(silent=True) or {}).get('site') or '')[:120]
+    return _ask_permission(account_id, 'allow_card', str(card_id), site)
+
+
+@app.route('/api/permission-status', methods=['GET'])
+@portal_or_manager
+def permission_status():
+    try:
+        return jsonify(_vault_call('GET', '/api/cms/phone-pw-status',
+                                   params={'id': request.args.get('id'), 'account_id': request.args.get('account_id')}))
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+
+
 @app.route('/api/personal-info/<int:info_id>/signin', methods=['POST'])
 @portal_or_manager
 def personal_info_signin(info_id):
@@ -7954,6 +8017,7 @@ def personal_info_signin(info_id):
                   (who.get('name'), who.get('employee_id'), info_id,
                    json.dumps({'account_id': info['account_id'], 'title': info['title'], 'sites': sites,
                                'parsed': bool(pw), 'how': how,
+                               'without_customer': bool((request.get_json(silent=True) or {}).get('override')),
                                'ip': request.headers.get('X-Forwarded-For', request.remote_addr)})))
         conn.commit(); conn.close()
     except Exception as e:
@@ -7965,19 +8029,22 @@ def personal_info_signin(info_id):
     except Exception as e:
         print('[secure-signin] security check failed: ' + str(e)[:160])
     try:
-        cms_write.record_personal_info_view(info_id, who.get('employee_id'), 'Secure sign-in (password not shown)')
-    except Exception as e:
-        print('[secure-signin] CMS view record failed: ' + str(e)[:160])
-    try:
         r = _vault_call('POST', '/api/cms/handoff', {
+            **_permission_body(info['account_id']),
             'agent': who.get('name'), 'employee_id': who.get('employee_id'),
             'account_id': info['account_id'], 'title': info['title'], 'sites': sites,
-            'username': user, 'password': pw, 'ref': 'pi:%d' % info_id})
+            'username': user, 'password': pw, 'ref': 'pi:%d' % info_id}, timeout=20)
     except Exception as e:
         if not pw:      # nothing in the CMS text and no password given by phone either
             return jsonify({'error': "Couldn't tell the email and password apart in this saved login (%s). "
                                      "Sign in by hand for now." % how, 'unreadable': True}), 422
         return jsonify({'error': str(e)[:200]}), 502
+    if r.get('need_permission'):
+        return jsonify(dict(r, account_id=info['account_id'], site=sites[0]))
+    try:
+        cms_write.record_personal_info_view(info_id, who.get('employee_id'), 'Secure sign-in (password not shown)')
+    except Exception as e:
+        print('[secure-signin] CMS view record failed: ' + str(e)[:160])
     return jsonify({'ticket': r.get('ticket'), 'sites': sites, 'expires_in': r.get('expires_in', 90)})
 
 
@@ -8268,10 +8335,12 @@ def secure_cards_link(account_id):
 @app.route('/api/customers/<int:account_id>/secure-cards/<int:card_id>/use', methods=['POST'])
 @portal_or_manager
 def secure_cards_use(account_id, card_id):
-    who = _sc_audit('vault_card_use', account_id, {'card_id': card_id})
+    d = request.get_json(silent=True) or {}
+    site = str(d.get('site') or '')[:120]
+    who = _sc_audit('vault_card_use', account_id, {'card_id': card_id, 'site': site, 'without_customer': bool(d.get('override'))})
     try:
-        r = _vault_call('POST', '/api/cms/card-ticket', {'account_id': account_id, 'card_id': card_id,
-                                                         'agent': who.get('name'), 'employee_id': who.get('employee_id')})
+        r = _vault_call('POST', '/api/cms/card-ticket', {**_permission_body(account_id), 'account_id': account_id, 'card_id': card_id,
+                                                         'site': site, 'agent': who.get('name'), 'employee_id': who.get('employee_id')}, timeout=20)
     except Exception as e:
         return jsonify({'error': str(e)[:200]}), 400
     return jsonify(r)
@@ -17139,7 +17208,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'logins-fix-2'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'permission-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

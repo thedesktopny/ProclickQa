@@ -14756,16 +14756,43 @@ async function pvPhone(id, btn){
   btn.disabled = false; btn.textContent = label;
   pvPhoneBadges();
 }
+/* The customer allows each use: the vault answers "need_permission" instead of a ticket, the customer
+   (on the call) hears the question and presses 1, then it goes ahead by itself. One yes covers that
+   website for the rest of the call. Not on a call: a manager can still go ahead - it is logged. */
+async function pvAllowed(useUrl, askUrl, body, say){
+  const post = async (u, b) => { try{ return await API.post(u, b); }catch(e){ return {error: e.message}; } };
+  let r = await post(useUrl, body);
+  if(!r.need_permission || r.need_site) return r;
+  if(!r.can_ask){
+    if(!r.can_override) return {error: r.message};
+    if(!confirm(r.message + '\n\nContinue without asking the customer? It is logged under your name.')) return {error: 'Stopped — nothing was filled.'};
+    r = await post(useUrl, Object.assign({}, body, {override: true}));
+    return r.need_permission ? {error: r.message} : r;
+  }
+  say('Asking the customer — they hear the question and press 1 to allow (you hear hold music)…');
+  const q = await post(askUrl, body);
+  if(q.error) return {error: q.error};
+  const until = Date.now() + 90000;
+  while(Date.now() < until){
+    await new Promise(res => setTimeout(res, 1000));
+    let x; try{ x = await API.get(`/api/permission-status?id=${q.request_id}&account_id=${q.account_id}`); }catch(e){ continue; }
+    if(x.status === 'saved'){
+      say('The customer allowed it.');
+      r = await post(useUrl, Object.assign({}, body, {permission_id: q.request_id}));
+      return r.need_permission ? {error: r.message} : r;
+    }
+    if(x.status === 'failed') return {error: 'Not allowed: ' + (x.note || 'no answer') + '. Nothing was filled.'};
+  }
+  return {error: 'No answer from the customer. Nothing was filled.'};
+}
 async function pvSignIn(id, btn){
   const sites = pvSites[id] || [];
   if(!sites.length){ if(portalIsManager) return pvSetSite(btn); return; }
   if(!pvIncog){ showToast('Turn on "Allow in Incognito" for ProClick Secure Fill: chrome://extensions → Details', true); return; }
   if(!pvMatch(sites)){ showToast('Open ' + (sites[0] || 'the website') + ' in the incognito (customer) window first', true); return; }
   btn.dataset.busy = '1'; btn.disabled = true; const label = btn.textContent; btn.textContent = 'Signing in…';
-  let r;
-  try{ r = await API.post(`/api/personal-info/${id}/signin`, {}); }
-  catch(e){ r = {error: e.message}; }
-  if(r.error){ showToast(r.error, true); }
+  const r = await pvAllowed(`/api/personal-info/${id}/signin`, `/api/personal-info/${id}/ask-permission`, {}, t => pvNote(btn, 'run', t));
+  if(r.error){ showToast(r.error, true); pvNote(btn, 'bad', r.error); }
   else{
     pvNote(btn, 'run', 'Starting…');
     const x = await pvAsk({type: 'claim', ticket: r.ticket, sites: r.sites}, 8000);
@@ -14803,7 +14830,7 @@ async function scLoad(){
     ${r.error ? `<div class="payhint" style="color:var(--red)">${esc(r.error)}</div>` : ''}
     ${cards.length ? cards.map(c => `<div class="payrow" style="cursor:default;flex-wrap:wrap;">
         <div class="nm">${esc(c.brand)} •••• ${esc(c.last4)} <span style="font-weight:400;color:var(--text3)">exp ${esc(c.exp)}</span>
-          ${c.expired ? '<span style="color:var(--red);font-size:11px;"> expired</span>' : ''}
+          ${c.expired ? '<span style="color:var(--red);font-size:11px;"> expired</span>' : ''}${c.once ? '<span style="color:var(--text2);font-size:11px;" title="The customer said to use it just this once: it is erased an hour after they gave it"> just this time</span>' : ''}
           <div class="mt">added ${cuDate(c.added)}${c.source ? ' by ' + esc(c.source) : ''}${c.last_used ? ' · last used ' + cuDate(c.last_used) : ''}</div></div>
         <button class="cn-chip" data-sc="${c.id}" ${(!ext || c.expired) ? 'disabled style="opacity:.45"' : ''}
           title="${!ext ? 'Needs the ProClick Secure Fill extension' : 'Fill this card on the checkout page open in the incognito window'}"
@@ -14924,7 +14951,19 @@ async function scUse(cardId, btn){
   const note = t => { let n = btn.parentElement.querySelector('.sc-note');
     if(!n){ n = document.createElement('div'); n.className = 'sc-note'; n.style.cssText = 'flex-basis:100%;font-size:11.5px;margin-top:4px;'; btn.parentElement.style.flexWrap = 'wrap'; btn.parentElement.appendChild(n); }
     n.innerHTML = t; };
-  let r; try{ r = await API.post(`/api/customers/${cuData.account.id}/secure-cards/${cardId}/use`, {}); }catch(e){ r = {error: e.message}; }
+  // managers (testing): first see which payment page is open - the customer is asked about that website
+  const base = `/api/customers/${cuData.account.id}/secure-cards/${cardId}`;
+  let site = '', r = {need_site: true};
+  if(!portalIsManager && !portalIsAdmin) r = await pvAllowed(base + '/use', base + '/ask-permission', {site}, t => note('⏳ ' + esc(t)));
+  if(r.need_site){
+    const c = await pvAsk({type: 'card_check'}, 10000);
+    if(!c || c.error || !c.host){
+      note('❌ ' + (c && c.error ? esc(c.error) : 'The Secure Fill extension on this computer needs its update: open <b>chrome://extensions</b>, press <b>Update</b> (Developer mode on), then press F5 here.'));
+      btn.disabled = false; btn.textContent = label; return;
+    }
+    site = c.host;
+    r = await pvAllowed(base + '/use', base + '/ask-permission', {site}, t => note('⏳ ' + esc(t)));
+  }
   if(r.error){ note('❌ ' + esc(r.error)); btn.disabled = false; btn.textContent = label; return; }
   const x = await pvAsk({type: 'card', ticket: r.ticket}, 25000);
   btn.disabled = false; btn.textContent = label;
