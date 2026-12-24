@@ -6595,7 +6595,7 @@ PORTAL_PAGES = ['live', 'missed', 'customers', 'agent-calls',
                 'agent-list', 'packages', 'company-info',
                 'skin-block', 'my-scores', 'return-pickup']   # everyone
 PORTAL_MANAGER_PAGES = ['cms-settings', 'qa-assign', 'staffing', 'time-report', 'payroll', 'teams', 'clocker', 'blocked']           # managers and admins
-PORTAL_ADMIN_PAGES = ['payments', 'sms-numbers', 'problems']                            # admins only — real money
+PORTAL_ADMIN_PAGES = ['payments', 'sms-numbers', 'problems', 'phone-check']                            # admins only — real money
 # QA reviewers additionally get the monitoring side. They are doing QA work, so
 # they need the same call review tools the QA dashboard has.
 PORTAL_QA_PAGES = ['calls', 'human-review', 'call-notes', 'notes', 'analytics']
@@ -9370,6 +9370,105 @@ def _vault_sweeper():
             time.sleep(600)
 
     threading.Thread(target=loop, daemon=True, name='vault-sweep').start()
+
+
+# ── Phone numbers the OWNER added by phone (main number, press 7) ────────────
+# The list itself lives in the vault, where agents cannot change it. Once a minute one worker links new
+# numbers to the account (so those callers are recognized), or unlinks removed ones.
+_OWNER_NUMBERS_LOCK = 7461021
+
+
+def _owner_numbers_pass():
+    import cms_db
+    changes = _vault_call('GET', '/api/cms/owner-numbers').get('changes') or []
+    for c in changes:
+        act, phone, main = c['act'], c['phone'], c['account']
+        ids = [] if act == 'none' else cms_db.owner_number(main, phone, act == 'add')
+        if ids:
+            import phone_watch
+            phone_watch.owner(get_db, ids, phone, act == 'add')
+        note = {'add': 'linked to #' + ', #'.join(map(str, ids)) if ids else 'no account has this main number',
+                'remove': 'unlinked', 'none': 'added again since'}[act]
+        _vault_call('POST', '/api/cms/owner-numbers/done', {'id': c['id'], 'act': act, 'note': note})
+        print('[owner-numbers] %s ..%s on ..%s: %s' % (act, phone[-4:], main[-4:], note), flush=True)
+    return len(changes)
+
+
+def _owner_numbers_loop():
+    import threading
+
+    def loop():
+        time.sleep(60)
+        while True:
+            mine = False
+            try:
+                if all(_vault_cfg()):
+                    lk = _pg_connect(); lk.autocommit = True
+                    try:
+                        lc = lk.cursor()
+                        lc.execute('SELECT pg_try_advisory_lock(%s)', (_OWNER_NUMBERS_LOCK,))
+                        mine = bool(lc.fetchone()[0])
+                        if mine:
+                            try:
+                                _owner_numbers_pass()
+                                time.sleep(50)      # the other workers skip this minute
+                            finally:
+                                lc.execute('SELECT pg_advisory_unlock(%s)', (_OWNER_NUMBERS_LOCK,))
+                    finally:
+                        lk.close()
+            except Exception as e:
+                print('[owner-numbers] ' + str(e)[:160], flush=True)
+            time.sleep(10 if mine else 55)
+
+    threading.Thread(target=loop, daemon=True, name='owner-numbers').start()
+
+
+# ── Phone Check: WATCHING ONLY — which calls would have saved logins and cards locked (phone_watch.py) ──
+_PHONE_WATCH_LOCK = 7461022
+
+
+def _open_cms_long():
+    """Its own connection: the first count reads 2 years, which the 12-second page connections cannot."""
+    import cms_db, pymssql
+    return pymssql.connect(server=cms_db.HOST, port=str(cms_db.PORT), database=cms_db.NAME, user=cms_db.USER,
+                           password=cms_db.PASSWORD, login_timeout=20, timeout=120)
+
+
+def _phone_watch_loop():
+    import threading
+
+    def loop():
+        time.sleep(90)
+        while True:
+            try:
+                import phone_watch, cms_db
+                if cms_db.configured():
+                    lk = _pg_connect(); lk.autocommit = True
+                    try:
+                        lc = lk.cursor()
+                        lc.execute('SELECT pg_try_advisory_lock(%s)', (_PHONE_WATCH_LOCK,))
+                        if lc.fetchone()[0]:
+                            try:
+                                phone_watch.turn(_open_cms_long, get_db)
+                            finally:
+                                lc.execute('SELECT pg_advisory_unlock(%s)', (_PHONE_WATCH_LOCK,))
+                    finally:
+                        lk.close()
+            except Exception as e:
+                print('[phone-watch] ' + str(e)[:160], flush=True)
+            time.sleep(600)
+
+    threading.Thread(target=loop, daemon=True, name='phone-watch').start()
+
+
+@app.route('/api/phone-watch', methods=['GET'])
+@portal_admin_only
+def phone_watch_report():
+    import phone_watch
+    try:
+        return jsonify(phone_watch.report(get_db, max(1, min(60, int(request.args.get('days') or 14)))))
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
 
 
 @app.route('/api/packages', methods=['GET'])
@@ -17208,7 +17307,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'permission-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'phone-watch-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
@@ -17339,7 +17438,7 @@ PORTAL_ALLOWED_PREFIXES = (
     '/skinblock', '/skinblock2', '/skinblock3', '/models/', '/sbassets', '/api/skinblock', '/api/texts/',
     '/api/cms-db/', '/api/connections', '/static/', '/favicon',
     # "⚠ Report a problem" (every agent) and Blocked Numbers (managers) — each route checks who may use it
-    '/api/problem-reports', '/api/blocked-callers', '/api/sms/receipts',
+    '/api/problem-reports', '/api/blocked-callers', '/api/sms/receipts', '/api/phone-watch',
     # pay & schedules (managers/admins — each route checks)
     '/api/shift-adjustments', '/api/agent-rates', '/api/ot-periods', '/api/recurring-schedules',
     '/api/schedules', '/api/week-schedules', '/api/clocker-upload', '/api/clocker-employees',
@@ -18306,6 +18405,8 @@ except Exception as e:
 
 try:
     _vault_sweeper()
+    _owner_numbers_loop()
+    _phone_watch_loop()
 except Exception as e:
     print('[vault] could not start the sweep: ' + str(e)[:140])
 

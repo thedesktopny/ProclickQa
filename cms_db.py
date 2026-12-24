@@ -3114,6 +3114,41 @@ def associate_number(account_id, phone):
         return False
 
 
+def owner_number(main, phone, add):
+    """The owner of an account added (or took off) a phone number himself, by calling from the main number and pressing 7.
+    Links it like associate_number does, so the caller is recognized, or takes that link off again.
+    Returns the ids of the accounts with this MAIN number (normally one). Raises when the database did not take it."""
+    main, phone = [''.join(ch for ch in str(x or '') if ch.isdigit())[-10:] for x in (main, phone)]
+    if len(main) != 10 or len(phone) != 10:
+        raise ValueError('not a phone number')
+    conn = _connect()
+    try:
+        cu = conn.cursor()
+        cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
+        clean = "REPLACE(REPLACE(REPLACE(REPLACE(ISNULL(%s,''),'-',''),' ',''),'(',''),')','')"
+        cu.execute("SELECT TOP 10 a.Id FROM Account a WHERE ISNULL(a.Deleted,0) = 0 AND " + clean % 'a.Phone' + " + '|' LIKE %s",
+                   ('%' + main + '[^0-9]%',))
+        ids = [int(r[0]) for r in cu.fetchall()]
+        for aid in ids:
+            where = "AccountId = %s AND RIGHT(REPLACE(REPLACE(ISNULL(Phone,''),'-',''),' ',''), 10) = %s"
+            if add:
+                cu.execute('SELECT COUNT(*) FROM AccountAssociatedPhoneNumber WHERE ' + where, (aid, phone))
+                if not int((cu.fetchone() or [0])[0] or 0):
+                    cu.execute('INSERT INTO AccountAssociatedPhoneNumber (AccountId, Phone, Created) VALUES (%s, %s, GETDATE())', (aid, phone))
+            else:
+                cu.execute('DELETE FROM AccountAssociatedPhoneNumber WHERE ' + where, (aid, phone))
+        conn.commit()
+        return ids
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
 def account_phone_tails(account_id):
     """Every phone number on an account (its four phone fields + the numbers linked to it), as last-10 digits.
     The phone server uses it to make sure an OUTGOING call is really to this customer before moving it."""

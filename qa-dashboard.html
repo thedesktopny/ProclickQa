@@ -2085,6 +2085,19 @@ input[type="checkbox"]:focus-visible{ box-shadow:0 0 0 3px rgba(123,108,246,.2);
   </div>
 </div>
 
+<div class="page" id="page-phone-check">
+  <div class="topbar">
+    <button class="navtoggle" onclick="toggleNav()" aria-label="Menu">☰</button>
+    <div class="page-title">☎️ Phone Check</div>
+    <div class="topbar-right"><button class="btn btn-outline" onclick="pcLoad()">Refresh</button></div>
+  </div>
+  <div style="padding:18px 26px 44px;">
+    <div class="payhint" style="margin-bottom:14px;"><b>Watching only: nothing is locked and agents don't see this.</b> It shows which incoming calls
+      came from a phone that isn't allowed on the customer's account, so saved logins and cards would have been locked.</div>
+    <div id="pc-out"></div>
+  </div>
+</div>
+
 <div class="page" id="page-blocked">
   <div class="topbar">
     <button class="navtoggle" onclick="toggleNav()" aria-label="Menu">☰</button>
@@ -7047,6 +7060,7 @@ function portalApply(name, isManager){
     'sms-numbers':  ['💬', 'SMS Numbers'],
     'blocked':      ['🚫', 'Blocked Numbers'],
     'problems':     ['⚠️', 'Problem Reports'],
+    'phone-check':  ['☎️', 'Phone Check'],
     'skin-block':   ['🫥', 'Skin Block'],
     'staffing':     ['📊', 'Staffing'],
     'teams':        ['👥', 'Team Leaders'],
@@ -7085,7 +7099,7 @@ function portalApply(name, isManager){
                   'return-pickup', 'skin-block']],
     ['Pay',      ['time-report', 'payroll', 'payments']],
     ['Quality',  ['reviews', 'my-scores', 'calls', 'human-review', 'call-notes', 'notes', 'analytics']],
-    ['Admin',    [...(isManager ? ['agent-list'] : []), 'clocker', 'teams', 'cms-settings', 'qa-assign', 'sms-numbers', 'blocked', 'problems']],
+    ['Admin',    [...(isManager ? ['agent-list'] : []), 'clocker', 'teams', 'cms-settings', 'qa-assign', 'sms-numbers', 'blocked', 'problems', 'phone-check']],
   ];
   // real links, so right-click → "Open in new tab" (and Ctrl/middle click)
   // open that page in a new tab; a plain click still switches in place
@@ -8259,6 +8273,30 @@ async function snPlanApply(key){
   }catch(e){ snSay(key, 'Failed: ' + e.message, 'var(--red)'); }
 }
 
+/* ---- Phone Check (admins): which calls would be locked — watching only ---- */
+const PC_WHY = {'hidden number':'Hidden number', 'new phone':'Never used on this account before', once:'Used only once before', shared:'Shared phone (5 or more accounts)',
+  staff:"A staff member's phone", removed:'The owner removed this phone'};
+async function pcLoad(){
+  const out = document.getElementById('pc-out'); if(!out) return;
+  let r; try{ r = await API.get('/api/phone-watch'); }catch(e){ r = {error: e.message||String(e)}; }
+  if(!r || r.error && !r.by_day){ out.innerHTML = '<div style="color:var(--red);">Could not load: '+blEsc((r||{}).error||'')+'</div>'; return; }
+  const n = v => Number(v||0).toLocaleString(), pct = (a,b) => b ? (100*a/b).toFixed(1)+'%' : '—';
+  const sum = k => (r.by_day||[]).reduce((t,d)=>t+d[k],0), calls = sum('calls'), locked = sum('locked'), needed = sum('needed');
+  const table = (heads, rows) => `<div class="card" style="padding:0;margin-bottom:14px;"><div class="table-wrap"><table class="data-table"><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')
+    || `<tr><td colspan="${heads.length}" style="color:var(--text3);">Nothing yet.</td></tr>`}</tbody></table></div></div>`;
+  const b = r.built, p = (b||{}).phones || {};
+  out.innerHTML = (r.error ? `<div style="color:var(--red);margin-bottom:10px;">Last problem: ${blEsc(r.error)}</div>` : '')
+    + `<div class="card" style="padding:16px 18px;margin-bottom:14px;">` + (b
+      ? `<div style="font-size:20px;font-weight:700;">${n(locked)} of ${n(calls)} calls would be locked (${pct(locked,calls)})</div>
+         <div style="margin-top:4px;">In ${n(needed)} of them the agent opened something saved. Last 14 days, since watching started.</div>
+         <div class="payhint" style="margin-top:8px;">List built ${blEsc(b.at.replace('T',' '))} from ${n(b.calls_read)} billed calls: ${n(p.used)} phones allowed because they were used on 2 different days,
+         ${n(p.saved)} because they were saved on the account. Main numbers always count. Not allowed: ${n(p.once)} used once, ${n(p.shared)} shared, ${n(p.staff)} staff.</div>`
+      : 'The list of the last 2 years is being built. This can take up to half an hour after the update.') + '</div>'
+    + '<h3 style="margin:18px 0 8px;font-size:15px;">Why</h3>' + table(['Reason','Calls','Something saved was opened','Customers'], (r.why||[]).map(w=>`<tr><td>${blEsc(PC_WHY[w.why]||w.why)}</td><td>${n(w.calls)}</td><td>${n(w.needed)}</td><td>${n(w.customers)}</td></tr>`))
+    + '<h3 style="margin:18px 0 8px;font-size:15px;">By day</h3>' + table(['Day','Calls','Would be locked','Something saved was opened','Customers'], (r.by_day||[]).map(d=>`<tr><td>${blEsc(d.day)}</td><td>${n(d.calls)}</td><td>${n(d.locked)} (${pct(d.locked,d.calls)})</td><td>${n(d.needed)}</td><td>${n(d.customers)}</td></tr>`))
+    + '<h3 style="margin:18px 0 8px;font-size:15px;">Latest calls that would be locked</h3>' + table(['When','Phone','Customer','Agent','Reason','Opened something saved'], (r.rows||[]).map(x=>`<tr><td style="white-space:nowrap;">${blEsc(x.at.replace('T',' '))}</td><td style="white-space:nowrap;">${x.phone?blEsc(blPretty(x.phone)):'hidden'}</td><td>${blEsc(x.customer)} #${x.account_id}</td><td>${blEsc(x.agent)}</td><td>${blEsc(PC_WHY[x.why]||x.why)}</td><td>${x.opened?'Yes':''}</td></tr>`));
+}
+
 /* ---- Blocked Numbers (managers and admins): the phone system's blocked-callers list ---- */
 let BL_ROWS = [];
 const blEsc = v => String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -8872,6 +8910,7 @@ function showPage(id){
   if(id==='sms-numbers'){ loadSmsNumbers(); slogLoad(); }
   if(id==='blocked') blLoad();
   if(id==='problems') pbLoad();
+  if(id==='phone-check') pcLoad();
   if(id==='skin-block') sbOpen();
   if(id==='staffing') loadStaffing();
   if(id==='qa-assign') loadQaAssign();
