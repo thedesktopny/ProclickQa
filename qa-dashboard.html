@@ -15204,22 +15204,12 @@ function piFormHtml(title, value, save, cancel){
         <button class="btn btn-secondary" style="font-size:12px;" onclick="${cancel}">Cancel</button>
         <button class="btn btn-primary" style="font-size:12px;" onclick="${save}">Save</button></div></div>`;
 }
-function piAddForm(kind){
-  const box = document.getElementById('pi-add');
-  const tabs = k => `<div style="display:flex;gap:6px;margin-top:10px;">
-      <button class="cn-chip" style="${k === 'login' ? 'background:var(--accent);color:#fff;' : ''}" onclick="piAddForm('login')">🔒 Login</button>
-      <button class="cn-chip" style="${k === 'info' ? 'background:var(--accent);color:#fff;' : ''}" onclick="piAddForm('info')">📝 Other info</button></div>`;
-  if(kind === 'info'){
-    box.innerHTML = tabs('info') + piFormHtml('', '', 'piSave(null)', "document.getElementById('pi-add').innerHTML=''");
-    document.getElementById('pi-f-title').focus(); return;
-  }
-  piLoginForm(box, null, '', {}, tabs('login'));
-}
+function piAddForm(){ piLoginForm(document.getElementById('pi-add'), null, '', {}); }
 // the login boxes: a new login (id = null) or editing one that was saved this way
-function piLoginForm(box, id, site, l, top){
+function piLoginForm(box, id, site, l){
   const k = id || 'new', m = l.method || 'password', opt = (v, t) => `<option value="${v}" ${v === m ? 'selected' : ''}>${t}</option>`;
   const cancel = id ? `piRestore(${id})` : "document.getElementById('pi-add').innerHTML=''";
-  box.innerHTML = (top || '') + `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:9px;padding:12px;margin-top:8px;">
+  box.innerHTML = `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:9px;padding:12px;margin-top:8px;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <input id="pl-site-${k}" class="cms-in" style="flex:1;min-width:160px;" maxlength="120" placeholder="Website, e.g. amazon.com" value="${esc(site || '')}">
         <input id="pl-user-${k}" class="cms-in" style="flex:1;min-width:200px;" maxlength="200" placeholder="Email or user name" autocomplete="off" value="${esc(l.user || '')}">
@@ -15305,8 +15295,7 @@ async function piSave(id){
   const err = document.getElementById('pi-f-err');
   if(!title || !value){ err.textContent = 'Give it a title and the details.'; return; }
   try{
-    const r = id ? await API.patch('/api/personal-info/' + id, {title, value})
-                 : await API.post(`/api/customers/${cuData.account.id}/personal-info`, {title, value});
+    const r = await API.patch('/api/personal-info/' + id, {title, value});
     if(r.ok === false || r.error){ err.textContent = r.error || 'Not saved.'; return; }
     showToast('Saved');
     await cuOpen(cuData.account.id); cuTab('other');
