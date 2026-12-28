@@ -10478,16 +10478,25 @@ def returns_intake_link():
         import cms_db
         conn = cms_db._connect()
         cu = conn.cursor()
-        cu.execute('SELECT FirstName, LastName FROM Account WHERE Id = %s', (account_id,))
+        cu.execute('SELECT FirstName, LastName, Phone, Mobile FROM Account WHERE Id = %s', (account_id,))
         r = cu.fetchone()
         conn.close()
         if not r:
             return jsonify({'error': 'No customer with account %d.' % account_id}), 404
         customer = ('%s %s' % (r[0] or '', r[1] or '')).strip()
+        # what everybody calls the account number is the main phone number, not the CMS's
+        # own record number (9259). A phone box can hold two numbers: the first one is it.
+        number = None
+        for box in (r[2], r[3]):
+            m = re.search(r'(?<!\d)(?:\+?1[\s.-]*)?(\(?[2-9]\d{2}\)?[\s.-]*\d{3}[\s.-]*\d{4})(?!\d)', str(box or ''))
+            if m:
+                number = re.sub(r'\D', '', m.group(1))
+                break
     except Exception as e:
         return jsonify({'error': 'Could not read the customer from the CMS: ' + str(e)[:160]}), 400
     try:
-        token = _returns_token(agent, account_id, customer)
+        # no phone on the account: the box stays open, so the agent types the number
+        token = _returns_token(agent, number, customer)
     except RuntimeError as e:
         return jsonify({'error': str(e)}), 400
     return jsonify({'ok': True, 'url': RETURNS_INTAKE_URL + '?t=' + token})
@@ -17511,7 +17520,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'open-work-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'pickup-account-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
