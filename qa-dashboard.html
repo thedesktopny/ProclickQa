@@ -14576,6 +14576,7 @@ function cuTab(which){
         <div id="pi-add"></div>
         ${pf.length ? pf.map(p=>`<div class="payrow" style="cursor:default">
             <div class="nm">${esc(p.title)}<div class="mt">added ${cuDate(p.added)}${p.by?' by '+esc(p.by):''}${p.changed?' · changed '+cuDate(p.changed):''}</div></div>
+            <span class="pvhow" data-pi="${p.id}" style="display:none;font-size:11.5px;color:var(--text2);"></span>
             <span class="pvph" data-pi="${p.id}" style="display:none;font-size:11px;color:var(--green);">📞 given by phone</span>
             <button class="cn-chip pvset" data-pi="${p.id}" style="display:none;font-size:11px;" onclick="pvSetPwForm(${p.id})"
                title="Save a new password for this login — it goes only into the secure vault">🔑 Set password</button>
@@ -14621,7 +14622,7 @@ function cuTab(which){
    button only shows when the extension is installed, and only switches on
    when that website is open. The login goes CMS → vault → extension; this
    page only ever gets a one-time ticket. */
-let pvSites = {}, pvOpenHosts = [], pvHasExt = false, pvTimer = null, pvReqN = 0, pvNoPw = new Set();
+let pvSites = {}, pvOpenHosts = [], pvHasExt = false, pvTimer = null, pvReqN = 0, pvNoPw = new Set(), pvHow = {};
 const pvPending = {};
 // An empty answer comes from an old copy of the extension that an update cut off: wait for the
 // answer of the new copy (the extension puts itself back into this page after an update).
@@ -14652,7 +14653,7 @@ function pvMatch(sites){
 function pvPaint(){
   document.querySelectorAll('.pv-btn').forEach(b => {
     const sites = pvSites[b.dataset.pi] || [];
-    if(!pvHasExt){ b.style.display = 'none'; return; }
+    if(!pvHasExt || pvHow[b.dataset.pi]){ b.style.display = 'none'; return; }
     b.style.display = '';
     if(!sites.length){
       // the CMS doesn't know this title's website yet ("B&H"): managers can set it once
@@ -14705,7 +14706,14 @@ async function pvSetup(ids){
     if(!r.enabled) return;            // vault not set up yet: no buttons at all
     pvSites = r.sites || {};
     pvNoPw = new Set((r.nopw || []).map(String));
+    pvHow = r.how || {};
   }catch(e){ return; }
+  // logins without a password say how the customer logs in, right on the row
+  document.querySelectorAll('.pvhow').forEach(el => {
+    const h = pvHow[el.dataset.pi]; el.style.display = h ? '' : 'none';
+    if(h){ el.textContent = ({email: '📧 ', text: '💬 ', account: '👤 '}[h.method] || '') + h.with + ' · ' + h.user;
+           el.title = 'This website has no password for this customer. Log in by hand with ' + h.user + ' (' + h.with + ').'; }
+  });
   await pvRefreshHosts();
   clearInterval(pvTimer); pvTimer = setInterval(pvRefreshHosts, 3000);
   pvLoadLog();
@@ -14735,7 +14743,7 @@ async function pvPhoneBadges(){
     el.style.display = (refs['pi:' + el.dataset.pi] || pvNoPw.has(String(el.dataset.pi))) ? '' : 'none'; });
   // "Get password by phone" only where there is no password at all: none in the note and none given by phone
   document.querySelectorAll('.pvget').forEach(el => {
-    el.style.display = (pvNoPw.has(String(el.dataset.pi)) && !refs['pi:' + el.dataset.pi]) ? '' : 'none'; });
+    el.style.display = (pvNoPw.has(String(el.dataset.pi)) && !refs['pi:' + el.dataset.pi] && !pvHow[el.dataset.pi]) ? '' : 'none'; });
 }
 function pvPhoneAddForm(){
   const box = document.getElementById('pi-add'); if(!box) return;
@@ -15168,7 +15176,7 @@ async function piOpen(id){
 }
 function piShow(id, r){
   const box = document.getElementById('pi-' + id);
-  box.dataset.title = r.title || ''; box.dataset.value = r.value || '';
+  box.dataset.title = r.title || ''; box.dataset.value = r.value || ''; box.dataset.login = r.login ? JSON.stringify(r.login) : '';
   box.innerHTML = `
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:9px;padding:10px 12px;">
       <div style="font-size:12.5px;white-space:pre-wrap;word-break:break-word;line-height:1.6;">${fmtNote(r.value)}</div>
@@ -15205,30 +15213,59 @@ function piAddForm(kind){
     box.innerHTML = tabs('info') + piFormHtml('', '', 'piSave(null)', "document.getElementById('pi-add').innerHTML=''");
     document.getElementById('pi-f-title').focus(); return;
   }
-  box.innerHTML = tabs('login') + `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:9px;padding:12px;margin-top:8px;">
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <input id="pl-site" class="cms-in" style="flex:1;min-width:160px;" maxlength="120" placeholder="Website, e.g. amazon.com">
-        <input id="pl-user" class="cms-in" style="flex:1;min-width:200px;" maxlength="200" placeholder="Email or user name" autocomplete="off">
-        <input id="pl-pw" class="cms-in" type="password" style="flex:1;min-width:160px;" maxlength="200" placeholder="Password" autocomplete="new-password"
-               oncopy="return false" oncut="return false">
-      </div>
-      <input id="pl-note" class="cms-in" style="width:100%;box-sizing:border-box;margin-top:8px;" maxlength="300" placeholder="Note (optional) — not the password">
-      <div class="payhint" style="margin:6px 0 0;">🔒 The password is saved only in the secure vault: nobody can see it afterwards — <b>Sign in</b> uses it.</div>
-      <div id="pl-err" style="color:var(--red);font-size:12px;min-height:14px;margin-top:4px;"></div>
-      <div style="display:flex;gap:6px;justify-content:flex-end;">
-        <button class="btn btn-secondary" style="font-size:12px;" onclick="document.getElementById('pi-add').innerHTML=''">Cancel</button>
-        <button class="btn btn-primary" style="font-size:12px;" id="pl-save" onclick="piSaveLogin()">Save login</button></div></div>`;
-  document.getElementById('pl-site').focus();
+  piLoginForm(box, null, '', {}, tabs('login'));
 }
-async function piSaveLogin(){
-  const g = id => document.getElementById(id), err = g('pl-err');
-  const site = g('pl-site').value.trim(), user = g('pl-user').value.trim(), password = g('pl-pw').value, note = g('pl-note').value.trim();
-  if(!site || !user || !password){ err.textContent = 'Type the website, the email or user name, and the password.'; return; }
-  g('pl-save').disabled = true; err.textContent = '';
-  let r; try{ r = await API.post(`/api/customers/${cuData.account.id}/login`, {site, user, password, note}); }catch(e){ r = {error: e.message}; }
-  g('pl-pw').value = '';
-  if(!r || r.error || r.ok === false){ err.textContent = (r && r.error) || 'Not saved.'; g('pl-save').disabled = false; return; }
-  showToast('Login saved — the password is in the vault');
+// the login boxes: a new login (id = null) or editing one that was saved this way
+function piLoginForm(box, id, site, l, top){
+  const k = id || 'new', m = l.method || 'password', opt = (v, t) => `<option value="${v}" ${v === m ? 'selected' : ''}>${t}</option>`;
+  const cancel = id ? `piRestore(${id})` : "document.getElementById('pi-add').innerHTML=''";
+  box.innerHTML = (top || '') + `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:9px;padding:12px;margin-top:8px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <input id="pl-site-${k}" class="cms-in" style="flex:1;min-width:160px;" maxlength="120" placeholder="Website, e.g. amazon.com" value="${esc(site || '')}">
+        <input id="pl-user-${k}" class="cms-in" style="flex:1;min-width:200px;" maxlength="200" placeholder="Email or user name" autocomplete="off" value="${esc(l.user || '')}">
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+        <label for="pl-how-${k}" style="font-size:12px;color:var(--text2);">How does the customer log in?</label>
+        <select id="pl-how-${k}" class="cms-in" style="width:auto;min-width:190px;" onchange="piHow('${k}')">
+          ${opt('password', 'Password')}${opt('email', 'Code by email')}${opt('text', 'Code by text')}${opt('account', 'Google, Apple or another account')}</select>
+        <input id="pl-pw-${k}" class="cms-in" type="password" style="flex:1;min-width:160px;" maxlength="200" autocomplete="new-password"
+               placeholder="${id && m === 'password' ? 'New password (empty = keep the same)' : 'Password'}" oncopy="return false" oncut="return false">
+        <input id="pl-to-${k}" class="cms-in" style="flex:1;min-width:160px;" maxlength="40" autocomplete="off" value="${esc(l.to || '')}">
+      </div>
+      <input id="pl-note-${k}" class="cms-in" style="width:100%;box-sizing:border-box;margin-top:8px;" maxlength="300" placeholder="Note (optional) — not the password" value="${esc(l.note || '')}">
+      <div class="payhint" style="margin:6px 0 0;" id="pl-hint-${k}"></div>
+      <div id="pl-err-${k}" style="color:var(--red);font-size:12px;min-height:14px;margin-top:4px;"></div>
+      <div style="display:flex;gap:6px;justify-content:flex-end;">
+        <button class="btn btn-secondary" style="font-size:12px;" onclick="${cancel}">Cancel</button>
+        <button class="btn btn-primary" style="font-size:12px;" id="pl-save-${k}" onclick="piSaveLogin(${id || 'null'})">Save login</button></div></div>`;
+  piHow(k);
+  document.getElementById('pl-site-' + k).focus();
+}
+function piHow(k){
+  const g = n => document.getElementById('pl-' + n + '-' + k), m = g('how').value, to = g('to');
+  g('pw').style.display = m === 'password' ? '' : 'none';
+  if(m !== 'password') g('pw').value = '';
+  if(to.dataset.m && to.dataset.m !== m) to.value = '';
+  to.dataset.m = m;
+  to.style.display = (m === 'text' || m === 'account') ? '' : 'none';
+  to.placeholder = m === 'text' ? 'Last 4 digits of the phone that gets the code (optional)' : 'Which account? e.g. Google';
+  g('hint').innerHTML = m === 'password'
+    ? '🔒 The password is saved only in the secure vault: nobody can see it afterwards — <b>Sign in</b> uses it. If the website asks for a password <b>and</b> a code, this is the right choice.'
+    : 'Only when there is no password at all. If the website asks for a password <b>and</b> a code, choose Password.';
+}
+async function piSaveLogin(id){
+  const k = id || 'new', g = n => document.getElementById('pl-' + n + '-' + k), err = g('err');
+  const site = g('site').value.trim(), user = g('user').value.trim(), method = g('how').value, password = g('pw').value,
+        to = g('to').value.trim(), note = g('note').value.trim();
+  if(!site || !user){ err.textContent = 'Type the website and the email or user name.'; return; }
+  if(!id && method === 'password' && !password){ err.textContent = 'Type the password, or choose how the customer logs in without one.'; return; }
+  g('save').disabled = true; err.textContent = '';
+  const body = {site, user, method, password, to, note};
+  let r; try{ r = id ? await API.patch('/api/personal-info/' + id + '/login', body)
+                     : await API.post(`/api/customers/${cuData.account.id}/login`, body); }catch(e){ r = {error: e.message}; }
+  g('pw').value = '';
+  if(!r || r.error || r.ok === false){ err.textContent = (r && r.error) || 'Not saved.'; g('save').disabled = false; return; }
+  showToast(password ? 'Login saved — the password is in the vault' : 'Login saved');
   await cuOpen(cuData.account.id); cuTab('other');
 }
 // a new password for a saved login (it changed, or the login has none yet): into the vault only
@@ -15255,11 +15292,12 @@ async function pvSetPw(id){
 }
 function piEditForm(id){
   const box = document.getElementById('pi-' + id);
+  if(box.dataset.login){ piLoginForm(box, id, box.dataset.title, JSON.parse(box.dataset.login)); return; }
   box.innerHTML = piFormHtml(box.dataset.title, box.dataset.value, 'piSave(' + id + ')', 'piRestore(' + id + ')');
 }
 function piRestore(id){
   const box = document.getElementById('pi-' + id);
-  piShow(id, {title: box.dataset.title, value: box.dataset.value});
+  piShow(id, {title: box.dataset.title, value: box.dataset.value, login: box.dataset.login ? JSON.parse(box.dataset.login) : null});
 }
 async function piSave(id){
   const title = document.getElementById('pi-f-title').value.trim();

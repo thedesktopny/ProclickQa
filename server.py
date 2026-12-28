@@ -7628,7 +7628,7 @@ def personal_info_reveal(info_id):
     except Exception as e:
         print('[personal-info] security check failed: ' + str(e)[:160])
     return jsonify({'id': info['id'], 'title': info['title'], 'value': info['value'],
-                    'changed': info['changed'], 'logged_as': who.get('name')})
+                    'changed': info['changed'], 'logged_as': who.get('name'), 'login': _login_parts(info['value'])})
 
 
 # ── Secure sign-in: a saved login filled into the customer's website by the
@@ -7775,6 +7775,9 @@ def _pi_parse(text):
     lines = [l.strip() for l in raw.split('\n') if l.strip()]
     if not lines:
         return None, None, 'empty'
+    parts = _login_parts(text)
+    if parts and parts['method'] != 'password':      # saved as "code by email" etc.: there is no password
+        return None, None, 'this customer logs in without a password (%s)' % parts['with'].lower()
     email_re = _re.compile(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}')
     # a label is a word on its own — "Pass12!" is a password, not the label "pass"
     lab_pw = _re.compile(r'(?i)(?:^|[\s,;|])' + _PI_PASS_LABEL + r'(?![A-Za-z0-9])\s*(?:[:=\-–>]+|\bis\b)?\s*(\S+)')
@@ -7885,7 +7888,7 @@ def personal_info_sites():
     "Sign in" only when that website is open in the agent's browser."""
     import cms_db
     ids = [int(x) for x in (request.json or {}).get('ids', [])[:300] if str(x).isdigit()]
-    out, nopw = {}, []
+    out, nopw, how = {}, [], {}
     if ids:
         conn = cms_db._connect(); cu = conn.cursor()
         try:
@@ -7893,13 +7896,17 @@ def personal_info_sites():
             for i, t, dsc in cu.fetchall():
                 out[str(int(i))] = _pi_sites(t)
                 try:
-                    if not _pi_parse(cms_db.vault.decrypt(dsc or ''))[1]:
+                    txt = cms_db.vault.decrypt(dsc or '')
+                    if not _pi_parse(txt)[1]:
                         nopw.append(int(i))
+                    p = _login_parts(txt)
+                    if p and p['method'] != 'password':
+                        how[str(int(i))] = {'method': p['method'], 'with': p['with'], 'user': p['user']}
                 except Exception:
                     pass
         finally:
             conn.close()
-    return jsonify({'sites': out, 'nopw': nopw, 'enabled': all(_vault_cfg())})
+    return jsonify({'sites': out, 'nopw': nopw, 'how': how, 'enabled': all(_vault_cfg())})
 
 
 @app.route('/api/personal-info/site-name', methods=['POST'])
@@ -8006,6 +8013,9 @@ def personal_info_signin(info_id):
     sites = _pi_sites(info['title'])
     if not sites:
         return jsonify({'error': "Don't know which website \"%s\" is — sign in by hand for now." % info['title'][:40]}), 400
+    parts = _login_parts(info['value'])
+    if parts and parts['method'] != 'password':
+        return jsonify({'error': 'This customer logs in without a password: %s. Sign in by hand with %s.' % (parts['with'], parts['user'])}), 400
     user, pw, how = _pi_parse(info['value'])
     if not pw and not user:
         user = _pi_user_only(info['value'])
@@ -8473,8 +8483,14 @@ def personal_info_add(account_id):
 @app.route('/api/personal-info/<int:info_id>', methods=['PATCH'])
 @portal_or_manager
 def personal_info_edit(info_id):
-    import cms_write
+    import cms_write, cms_db
     d = request.json or {}
+    try:
+        info = cms_db.personal_info(info_id)
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    if _login_moved(info, d.get('title')):
+        return jsonify({'error': _MOVED}), 400
     return _sms_call(cms_write.edit_personal_info, info_id, d.get('title'), d.get('value'), _who())
 
 
@@ -8482,31 +8498,98 @@ def personal_info_edit(info_id):
 # New logins are saved in separate fields: the website and the email / user name go in the
 # CMS (agents see them), the password goes only to the vault (encrypted; Sign in uses it,
 # Show never shows it). Old logins stay as they are.
-def _login_note(user, note=''):
+_PW_LINE = '(password saved in the vault - nobody can see it)'
+
+
+def _login_note(user, note='', line=_PW_LINE):
     label = 'Email' if '@' in user else 'User name'
-    out = '%s: %s\n(password saved in the vault - nobody can see it)' % (label, user)
+    out = '%s: %s\n%s' % (label, user, line)
     return out + ('\nNote: ' + note if note else '')
+
+
+# Some websites have no password: they send a code, or use a Google / Apple account.
+# The second line of the note says so ("Logs in with: Code by email").
+def _login_parts(value):
+    """The parts of a login saved in separate boxes, or None (an older note in free text)."""
+    import re as _re
+    m = _re.fullmatch(r'(?:Email|User name): (\S+)\n(\(password (?:saved in the vault|given by phone) - [^\n]*\)|Logs in with: [^\n]+)(?:\nNote: ([^\n]*))?',
+                      (value or '').replace('\r\n', '\n').strip())
+    if not m:
+        return None
+    out = {'user': m.group(1), 'line': m.group(2), 'note': m.group(3) or '', 'method': 'password', 'with': '', 'to': ''}
+    if m.group(2).startswith('Logs in with: '):
+        w = out['with'] = m.group(2)[14:].strip()
+        t = _re.fullmatch(r'Code by text(?: to the phone ending (\d{4}))?', w)
+        a = _re.fullmatch(r'(.+) account', w)
+        if w == 'Code by email':
+            out['method'] = 'email'
+        elif t:
+            out['method'], out['to'] = 'text', t.group(1) or ''
+        else:
+            out['method'], out['to'] = 'account', a.group(1) if a else w
+    return out
+
+
+_MOVED = 'The website is different, so the saved password is not used there. Type the password for it, or ask a manager to change the name.'
+
+
+def _login_moved(info, title):
+    """A login whose password nobody can see, renamed to another website: Sign in would type the
+    password there. Only managers may do that without typing the password again."""
+    p = _login_parts(info['value'])
+    return bool(p and p['method'] == 'password' and sorted(_pi_sites(title or '')) != sorted(_pi_sites(info['title'] or '')) and not _is_mgr())
+
+
+def _login_fields(d):
+    """The Add / Edit login boxes, checked: (site, user, password, note, method, second line, error)."""
+    import re as _re
+    site = ' '.join((d.get('site') or '').split())
+    user = (d.get('user') or '').strip()
+    if _re.fullmatch(r'\+?[\d\s().-]{7,}', user):       # a phone number used as the user name: 845 555 1234
+        user = _re.sub(r'[\s().-]', '', user)
+    pw = d.get('password') or ''
+    note = ' '.join((d.get('note') or '').split())[:300]
+    method = d.get('method') or 'password'
+    to = ' '.join((d.get('to') or '').split())
+    line, err = _PW_LINE, None
+    if not site or not user:
+        err = 'Type the website and the email or user name.'
+    elif len(site) > 120 or len(user) > 200 or _re.search(r'\s', user) or len(pw) > 200:
+        err = 'That email / user name or password does not look right.'
+    elif method == 'email':
+        line = 'Logs in with: Code by email'
+    elif method == 'text':
+        if to and not _re.fullmatch(r'\d{4}', to):
+            err = 'Type only the last 4 digits of the phone that gets the code, or leave it empty.'
+        line = 'Logs in with: Code by text' + (' to the phone ending ' + to if to else '')
+    elif method == 'account':
+        to = _re.sub(r'(?i)\s*account$', '', to)[:40]
+        if not to:
+            err = 'Type which account they use, for example Google.'
+        line = 'Logs in with: %s account' % to
+    elif method != 'password':
+        err = 'Choose how the customer logs in.'
+    return site, user, pw, note, method, line, err
 
 
 @app.route('/api/customers/<int:account_id>/login', methods=['POST'])
 @portal_or_manager
 def personal_info_add_login(account_id):
-    import re as _re, cms_write
+    import cms_write
     d = request.json or {}
-    site = (d.get('site') or '').strip()
-    user = (d.get('user') or '').strip()
-    pw = d.get('password') or ''
-    note = ' '.join((d.get('note') or '').split())[:300]
-    if not site or not user or not pw:
-        return jsonify({'error': 'Type the website, the email or user name, and the password.'}), 400
-    if len(site) > 120 or len(user) > 200 or _re.search(r'\s', user) or len(pw) > 200:
-        return jsonify({'error': 'That email / user name or password does not look right.'}), 400
+    site, user, pw, note, method, line, err = _login_fields(d)
+    if not err and method == 'password' and not pw:
+        err = 'Type the password, or choose how the customer logs in without one.'
+    if err:
+        return jsonify({'error': err}), 400
     who = _who() or {}
     try:
-        r = cms_write.add_personal_info(account_id, site, _login_note(user, note), who)
+        r = cms_write.add_personal_info(account_id, site, _login_note(user, note, line), who)
         info_id = int(r.get('row_id'))
     except Exception as e:
         return jsonify({'error': 'Could not add the login: ' + str(e)[:160]}), 400
+    if method != 'password':
+        return jsonify({'ok': True, 'info_id': info_id})
     try:
         _vault_call('POST', '/api/cms/login-password', {'account_id': account_id, 'ref': 'pi:%d' % info_id,
                     'password': pw, 'site': site, 'agent': who.get('name')})
@@ -8517,6 +8600,49 @@ def personal_info_add_login(account_id):
             pass
         return jsonify({'error': 'The password could not be saved in the vault, so the login was not added: ' + str(e)[:160]}), 400
     return jsonify({'ok': True, 'info_id': info_id})
+
+
+@app.route('/api/personal-info/<int:info_id>/login', methods=['PATCH'])
+@portal_or_manager
+def personal_info_edit_login(info_id):
+    """Edit a login that was saved in separate boxes. An empty password keeps the one in the vault."""
+    import cms_db, cms_write
+    try:
+        info = cms_db.personal_info(info_id)
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 400
+    old = _login_parts(info['value'])
+    if not old:
+        return jsonify({'error': 'This is an older login: press F5 and edit it as text.'}), 400
+    site, user, pw, note, method, line, err = _login_fields(request.json or {})
+    if not err and method == 'password' and old['method'] != 'password' and not pw:
+        err = 'Type the password.'
+    if err:
+        return jsonify({'error': err}), 400
+    who = _who() or {}
+    if method == 'password' and not pw:
+        line = old['line']                     # same password as before ("saved in the vault" / "given by phone")
+        if _login_moved(info, site):
+            return jsonify({'error': _MOVED}), 400
+    ref = 'pi:%d' % info_id
+    try:
+        cms_write.edit_personal_info(info_id, site, _login_note(user, note, line), who)
+    except Exception as e:
+        return jsonify({'error': 'Not saved: ' + str(e)[:160]}), 400
+    try:
+        if method == 'password' and pw:
+            _vault_call('POST', '/api/cms/login-password', {'account_id': info['account_id'], 'ref': ref,
+                        'password': pw, 'site': site, 'agent': who.get('name')})
+        elif method != 'password' and old['method'] == 'password':
+            _vault_call('POST', '/api/cms/login-password/remove', {'account_id': info['account_id'], 'ref': ref,
+                        'agent': who.get('name')})
+    except Exception as e:
+        try:
+            cms_write.edit_personal_info(info_id, info['title'], info['value'], who)      # back to how it was
+        except Exception:
+            pass
+        return jsonify({'error': 'The vault could not be updated, so nothing was changed: ' + str(e)[:160]}), 400
+    return jsonify({'ok': True})
 
 
 @app.route('/api/personal-info/<int:info_id>/password', methods=['POST'])
@@ -8536,6 +8662,14 @@ def personal_info_set_password(info_id):
                     'password': pw, 'site': info.get('title') or '', 'agent': who.get('name')})
     except Exception as e:
         return jsonify({'error': 'Not saved: ' + str(e)[:160]}), 400
+    parts = _login_parts(info.get('value'))
+    if parts and parts['method'] != 'password':      # it had no password until now: a normal login from here on
+        try:
+            import cms_write
+            cms_write.edit_personal_info(info_id, info['title'], _login_note(parts['user'], parts['note']), who)
+        except Exception as e:
+            return jsonify({'error': 'The password is saved, but the login still says "%s". Press Edit and choose Password. (%s)'
+                                     % (parts['with'], str(e)[:120])}), 400
     try:
         conn = get_db(); c = conn.cursor()
         c.execute("""INSERT INTO cms_audit (who, employee_id, action, table_name, row_id, before_json, after_json, committed)
@@ -17307,7 +17441,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'phone-watch-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'login-method-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
