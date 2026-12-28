@@ -7396,6 +7396,7 @@ function clockBreakPick(btn, m){
 }
 
 async function clockDo(action){
+  if(action === 'out' && await workStillOpen('end your shift')) return;
   if(action === 'out' && !confirm('End your shift now?')) return;
   const body = {action};
   if(action === 'break'){ body.minutes = clkBreakMins; body.reason = document.getElementById('clk-reason')?.value || ''; }
@@ -7432,9 +7433,31 @@ function portalFooter(name){
   set('sidebar-avatar', nm.split(/\s+/).filter(Boolean).map(w => w[0]).join('').toUpperCase().slice(0, 2) || '?');
 }
 
+/* Work left open keeps counting time on the customer, so it has to be finished
+   before signing out or ending the shift. Asked from the server at that moment;
+   if it cannot be read, nobody is kept from leaving. */
+async function workStillOpen(what){
+  if(!(typeof IS_PORTAL !== 'undefined' && IS_PORTAL) || !portalTicket) return false;
+  let w = null;
+  try{
+    const res = await fetch('/api/work/open', {headers: portalHeaders(), signal: AbortSignal.timeout(8000)});
+    if(res.ok) w = (await res.json()).work;
+  }catch(e){}
+  if(!w) return false;
+  const onBreak = !!document.getElementById('break-lock');
+  alert('You still have open work on ' + (w.account || ('account ' + w.account_id)) + '.\n\n'
+    + (onBreak ? 'Press Back to work and finish it first. Then you can ' : 'Finish it first. Then you can ') + what + '.');
+  if(!onBreak){
+    await wbRefresh();
+    if(openWork) wbEndOpen();
+  }
+  return true;
+}
+
 /* Asks before signing out — the button sits right under the menu and is easy
    to hit by mistake, and signing out ends the shift's session. */
-function confirmSignOut(){
+async function confirmSignOut(){
+  if(await workStillOpen('sign out')) return;
   if(!confirm('Sign out of the CMS?')) return;
   if(typeof IS_PORTAL !== 'undefined' && IS_PORTAL) portalSignOut(); else doLogout();
 }
