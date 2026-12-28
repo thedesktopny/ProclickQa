@@ -12866,7 +12866,7 @@ async function cwStart(accountId){
   }catch(e){ showToast(e.message, true); }
 }
 
-let openWork = null;
+let openWork = null, wbRetry = null;
 
 
 /* ---------------- pausing work ----------------
@@ -12891,6 +12891,9 @@ async function wbPause(){
 async function wbRefresh(){
   try{
     const r = await API.get('/api/work/open');
+    // not read just now (a busy moment): keep the bar as it is and ask again, instead of hiding it for a minute
+    clearTimeout(wbRetry);
+    if(!r || r.error){ wbRetry = setTimeout(wbRefresh, 4000); return; }
     openWork = r.work || null;
     const bar = document.getElementById('work-bar');
     if(!bar) return;
@@ -19115,7 +19118,9 @@ function formatTranscript(text){
 
 function showToast(msg,isError=false){
   let t=document.getElementById('toast');
-  if(!t){t=document.createElement('div');t.id='toast';t.style.cssText='position:fixed;bottom:24px;right:24px;padding:12px 20px;border-radius:10px;font-size:13px;font-weight:600;z-index:2147483000;transition:opacity 0.3s;box-shadow:0 4px 20px rgba(0,0,0,0.4)';document.body.appendChild(t);}
+  if(!t){t=document.createElement('div');t.id='toast';t.style.cssText='pointer-events:none;position:fixed;bottom:24px;right:24px;padding:12px 20px;border-radius:10px;font-size:13px;font-weight:600;z-index:2147483000;transition:opacity 0.3s;box-shadow:0 4px 20px rgba(0,0,0,0.4)';document.body.appendChild(t);}
+  // never on top of "Finish work": it stayed there after fading out, invisible, and took the clicks
+  const wb=document.getElementById('work-bar');t.style.bottom=(wb&&wb.style.display!=='none'?wb.offsetHeight+14:24)+'px';
   t.textContent=msg;t.style.background=isError?'var(--red)':'var(--green)';t.style.color='white';t.style.opacity='1';
   clearTimeout(t._t);t._t=setTimeout(()=>{t.style.opacity='0';},3000);
 }
