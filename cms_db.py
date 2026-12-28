@@ -3054,6 +3054,20 @@ def find_account_by_phone(phone):
             'any': bool(primary or others or associated)}
 
 
+def minutes_left(account_ids):
+    """The minutes on these accounts right now: {account id: minutes}. By key, so it is quick."""
+    ids = sorted({int(i) for i in account_ids})[:40]
+    if not ids:
+        return {}
+    conn = _connect()
+    try:
+        cu = conn.cursor()
+        cu.execute('SELECT Id, ISNULL(MinutesLeft,0) FROM Account WHERE Id IN (%s)' % ','.join(str(i) for i in ids))
+        return {int(r[0]): int(r[1] or 0) for r in cu.fetchall()}
+    finally:
+        conn.close()
+
+
 def active_call_for_extension(extension):
     """The call this agent is on right now, if any.
 

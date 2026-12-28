@@ -13455,6 +13455,72 @@ _WHO_SLOTS = None
 _WHO_KEEP = 1800          # who a number belongs to does not change during a call
 
 
+# The minutes on an account change all day (work, a new package), so the popup never
+# takes them from the 30-minute memory above: they are read again for every call.
+_MIN_CACHE = {}          # account id -> (minutes or None if they could not be read, when)
+_MIN_PENDING = set()
+_MIN_SEEN = {}           # call -> when this worker first showed it
+
+
+def _who_accounts(who):
+    who = who or {}
+    return [a for a in [who.get('primary')] + (who.get('others') or []) + (who.get('associated') or []) if a]
+
+
+def _who_ids(who):
+    return [a['id'] for a in _who_accounts(who)]
+
+
+def _minutes_refresh(ids):
+    """Read these accounts' minutes in the background, unless they were read in the last 20 seconds."""
+    import time as _t, threading as _th
+    now = _t.time()
+    ids = [i for i in ids if i not in _MIN_PENDING and now - _MIN_CACHE.get(i, (0, 0))[1] > 20]
+    if not ids:
+        return
+    _MIN_PENDING.update(ids)
+
+    def run():
+        try:
+            import cms_db
+            got = cms_db.minutes_left(ids)
+        except Exception as e:
+            print('[popup] minutes not read: ' + str(e)[:120])
+            got = {}
+        for i in ids:
+            _MIN_CACHE[i] = (got.get(i), _t.time())
+            _MIN_PENDING.discard(i)
+        if len(_MIN_CACHE) > 3000:
+            for k in list(_MIN_CACHE)[:1000]:
+                _MIN_CACHE.pop(k, None)
+    _th.Thread(target=run, daemon=True).start()
+
+
+def _popup_minutes(call, who, ver):
+    """(who, verification, ready) with the minutes as they are on this call. Not ready = being read."""
+    import time as _t
+    acc = (ver or {}).get('account')
+    ids = set(_who_ids(who)) | ({acc['id']} if acc else set())
+    if not ids:
+        return who, ver, True
+    key = str(call.get('uniq') or call.get('call_id') or call.get('phone') or '')
+    first = _MIN_SEEN.setdefault(key, _t.time())
+    if len(_MIN_SEEN) > 1000:
+        for k in list(_MIN_SEEN)[:500]:
+            _MIN_SEEN.pop(k, None)
+    _minutes_refresh(ids)
+    if any(_MIN_CACHE.get(i, (0, 0))[1] < first - 21 for i in ids):
+        return who, ver, False
+    fresh = lambda a: dict(a, minutes_left=_MIN_CACHE[a['id']][0])
+    if who:
+        who = dict(who, primary=fresh(who['primary']) if who.get('primary') else None,
+                   others=[fresh(a) for a in who.get('others') or []],
+                   associated=[fresh(a) for a in who.get('associated') or []])
+    if acc:
+        ver = dict(ver, account=fresh(acc))
+    return who, ver, True
+
+
 def _who_prefetch(phone):
     """Start looking a number up in the background, if it is not known yet.
     Never waits — the popup must not sit behind a database search."""
@@ -13465,6 +13531,7 @@ def _who_prefetch(phone):
         return
     hit = _WHO_CACHE.get(key)
     if hit and (_t.time() - hit[1]) < _WHO_KEEP:
+        _minutes_refresh(_who_ids(hit[0]))   # who it is stays the same; the minutes do not
         return
     if _WHO_SLOTS is None:
         _WHO_SLOTS = _th.BoundedSemaphore(2)   # at most two searches at once per worker
@@ -13509,6 +13576,8 @@ def _who_is_calling(phone, max_age=120):
             _WHO_CACHE[key] = (None, _t.time() - max_age + 10)
         return hit[0] if hit else None
     _WHO_CACHE[key] = (who, _t.time())
+    for a in _who_accounts(who):
+        _MIN_CACHE[a['id']] = (a['minutes_left'], _t.time())
     if len(_WHO_CACHE) > 500:
         for k in list(_WHO_CACHE)[:200]:
             _WHO_CACHE.pop(k, None)
@@ -13631,6 +13700,8 @@ def my_current_call():
     ver = _call_verification(call, who) if ready else None
     if ver is False:
         ready, ver = False, None
+    if ready:
+        who, ver, ready = _popup_minutes(call, who, ver)
     out = dict(call)
     out.pop('event_t', None)
     try:
@@ -17440,7 +17511,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'login-only-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'popup-minutes-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
