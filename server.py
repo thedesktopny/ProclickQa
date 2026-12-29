@@ -7741,8 +7741,10 @@ def _pi_sites(title):
     t = _re.sub(r'\s+', ' ', t).strip(' -:.,/')
     if t in _PI_SITES:
         return _PI_SITES[t]
+    if _re.match(r'\s*trump\s*(acc|acct|accounts?)\b(?!\s*\.)', title.lower()):
+        return ['trumpaccount.com']            # the Treasury's own log-in website (without an s)
     # a website typed as the title: "walmart.com", "www.target.com"
-    m = _re.search(r'([a-z0-9-]+\.)+(com|net|org|co\.uk|us|ca|app)\b', (title or '').lower())
+    m = _re.search(r'([a-z0-9-]+\.)+(com|net|org|co\.uk|us|ca|app|gov|edu|io|co|biz|info|ai|shop|store|online)\b', (title or '').lower())
     if m:
         host = m.group(0)
         parts = host.split('.')
@@ -8579,6 +8581,8 @@ def _login_parts(value):
     return out
 
 
+# Nobody can see a vault password, so a login whose website is not known could not be used at all
+_NO_SITE = 'We do not know which website "%s" is. In the first box, type the website address the customer logs in to, like amazon.com.'
 _MOVED = 'The website is different, so the saved password is not used there. Type the password for it, or ask a manager to change the name.'
 
 
@@ -8629,6 +8633,8 @@ def personal_info_add_login(account_id):
     site, user, pw, note, method, line, err = _login_fields(d)
     if not err and method == 'password' and not pw:
         err = 'Type the password, or choose how the customer logs in without one.'
+    if not err and method == 'password' and not _pi_sites(site):
+        err = _NO_SITE % site[:60]
     if err:
         return jsonify({'error': err}), 400
     who = _who() or {}
@@ -8666,6 +8672,8 @@ def personal_info_edit_login(info_id):
     site, user, pw, note, method, line, err = _login_fields(request.json or {})
     if not err and method == 'password' and old['method'] != 'password' and not pw:
         err = 'Type the password.'
+    if not err and method == 'password' and not _pi_sites(site) and (pw or site != info['title']):
+        err = _NO_SITE % site[:60]
     if err:
         return jsonify({'error': err}), 400
     who = _who() or {}
@@ -17576,7 +17584,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'phone-lock-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'login-website-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

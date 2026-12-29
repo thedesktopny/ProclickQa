@@ -14690,7 +14690,7 @@ function pvPaint(){
       b.textContent = portalIsManager ? '🔒 Set website' : '🔒 Sign in';
       b.disabled = !portalIsManager; b.style.opacity = portalIsManager ? '1' : '.45';
       b.title = portalIsManager ? 'Tell the CMS which website "' + (b.dataset.title || '') + '" is — then Sign in works for every login with this name'
-                                : 'The website for "' + (b.dataset.title || '') + '" is not known yet — ask a manager to press "Set website"';
+                                : 'Sign in does not know the website "' + (b.dataset.title || '') + '" yet. Use Show for now, or ask a manager to press "Set website"';
       return;
     }
     if(b.textContent !== '🔒 Sign in' && !b.dataset.busy && !pvStale) b.textContent = '🔒 Sign in';
