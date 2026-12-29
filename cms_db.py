@@ -3163,6 +3163,17 @@ def owner_number(main, phone, add):
         conn.close()
 
 
+def account_main(account_id):
+    """What the account's main phone box says."""
+    conn = _connect()
+    try:
+        cu = conn.cursor()
+        cu.execute('SELECT Phone FROM Account WHERE Id = %s', (int(account_id),))
+        return str((cu.fetchone() or [''])[0] or '')
+    finally:
+        conn.close()
+
+
 def account_phone_tails(account_id):
     """Every phone number on an account (its four phone fields + the numbers linked to it), as last-10 digits.
     The phone server uses it to make sure an OUTGOING call is really to this customer before moving it."""

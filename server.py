@@ -7602,6 +7602,12 @@ def personal_info_reveal(info_id):
     except Exception as e:
         return jsonify({'error': str(e)[:200]}), 400
     try:
+        shut = _show_locked(info['account_id'], 'pi:%d' % info_id)
+    except Exception as e:
+        shut = 'The lock could not be checked: ' + str(e)[:160]
+    if shut:
+        return jsonify({'error': shut, 'locked': True}), 403
+    try:
         conn = get_db(); c = conn.cursor()
         c.execute("""INSERT INTO cms_audit
                      (who, employee_id, action, table_name, row_id, before_json,
@@ -7947,10 +7953,54 @@ def _is_mgr():
     return bool((user and user.get('role') in ('admin', 'manager')) or session.get('logged_in'))
 
 
+# The lock on phone numbers (testing: only the accounts chosen in the vault). The VAULT decides, with the phone
+# number the phone server reports; the CMS only sends the account's main number and its own list of known phones.
+_LOCKED = {'at': 0, 'list': set(), 'ids': set()}
+
+
+def _lock_numbers(account_id):
+    """(main numbers, phones on the CMS's list) of an account."""
+    import cms_db, phone_watch
+    main, allowed = [], []
+    try:
+        main = sorted(phone_watch.many(cms_db.account_main(account_id)))
+    except Exception as e:                     # the vault still knows a locked account by its number
+        print('[lock] main number not read: ' + str(e)[:120])
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute('SELECT phone FROM allowed_phones WHERE account_id = %s AND ok', (int(account_id),))
+        allowed = [r[0] for r in c.fetchall()]
+        conn.close()
+    except Exception as e:
+        print('[lock] list not read: ' + str(e)[:120])
+    return main, allowed
+
+
+def _show_locked(account_id, ref):
+    """The reason an old login may not be shown now, or None. Quick for every account that is not locked."""
+    if not all(_vault_cfg()):
+        return None
+    if time.time() - _LOCKED['at'] > 60:
+        try:
+            x = _vault_call('GET', '/api/cms/locked-accounts', timeout=5)
+            _LOCKED['list'], _LOCKED['ids'] = set(x.get('accounts') or []), set(x.get('ids') or [])
+        except Exception as e:
+            print('[lock] locked accounts not read: ' + str(e)[:120])
+        _LOCKED['at'] = time.time()
+    if not _LOCKED['list']:
+        return None
+    if int(account_id or 0) not in _LOCKED['ids'] and not set(_lock_numbers(account_id)[0]) & _LOCKED['list']:
+        return None
+    r = _vault_call('POST', '/api/cms/lock-check', dict(_permission_body(account_id), account_id=account_id, ref=ref,
+                    agent=(_who() or {}).get('name')), timeout=20)
+    return None if r.get('ok') else (r.get('message') or 'Locked.')
+
+
 def _permission_body(account_id):
     """What the vault needs to know to check the customer's permission."""
     d = request.get_json(silent=True) or {}
-    return {'manager': _is_mgr(), 'extension': _my_extension(), 'phones': _account_phones(account_id),
+    main, allowed = _lock_numbers(account_id)
+    return {'manager': _is_mgr(), 'extension': _my_extension(), 'phones': _account_phones(account_id), 'main': main, 'allowed': allowed,
             'permission_id': int(d.get('permission_id') or 0) or None, 'override': d.get('override') is True}
 
 
@@ -8929,6 +8979,12 @@ def credential_reveal(credential_id):
         info = cms_db.credential_fields(credential_id)
     except Exception as e:
         return jsonify({'error': str(e)[:200]}), 400
+    try:
+        shut = _show_locked(info.get('account_id'), 'cc:%d' % credential_id)
+    except Exception as e:
+        shut = 'The lock could not be checked: ' + str(e)[:160]
+    if shut:
+        return jsonify({'error': shut, 'locked': True}), 403
     try:
         conn = get_db(); c = conn.cursor()
         c.execute("""INSERT INTO cms_audit
@@ -17520,7 +17576,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'pickup-account-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'phone-lock-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
