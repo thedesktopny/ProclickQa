@@ -7958,6 +7958,7 @@ def _is_mgr():
 # The lock on phone numbers (testing: only the accounts chosen in the vault). The VAULT decides, with the phone
 # number the phone server reports; the CMS only sends the account's main number and its own list of known phones.
 _LOCKED = {'at': 0, 'list': set(), 'ids': set()}
+_LOCK_MAIN = {}          # account id -> (when read, main numbers); a locked account is known to the vault by its id anyway
 
 
 def _lock_numbers(account_id):
@@ -7965,7 +7966,12 @@ def _lock_numbers(account_id):
     import cms_db, phone_watch
     main, allowed = [], []
     try:
-        main = sorted(phone_watch.many(cms_db.account_main(account_id)))
+        at, main = _LOCK_MAIN.get(int(account_id), (0, []))
+        if time.time() - at > 600:
+            main = sorted(phone_watch.many(cms_db.account_main(account_id)))
+            if len(_LOCK_MAIN) > 5000:
+                _LOCK_MAIN.clear()
+            _LOCK_MAIN[int(account_id)] = (time.time(), main)
     except Exception as e:                     # the vault still knows a locked account by its number
         print('[lock] main number not read: ' + str(e)[:120])
     try:
@@ -8043,11 +8049,31 @@ def secure_cards_ask_permission(account_id, card_id):
 @app.route('/api/permission-status', methods=['GET'])
 @portal_or_manager
 def permission_status():
+    who = _who() or {}
     try:
-        return jsonify(_vault_call('GET', '/api/cms/phone-pw-status',
-                                   params={'id': request.args.get('id'), 'account_id': request.args.get('account_id')}))
+        r = _vault_call('GET', '/api/cms/phone-pw-status',
+                        params={'id': request.args.get('id'), 'account_id': request.args.get('account_id'),
+                                'employee_id': who.get('employee_id') or 0})
     except Exception as e:
         return jsonify({'error': str(e)[:200]}), 400
+    ref = str(r.get('ref') or '')
+    if r.get('ticket') and ref.startswith('pi:'):      # the customer said yes: the sign-in starts now
+        _record_view_soon(int(ref[3:]), who.get('employee_id'))
+    return jsonify(r)
+
+
+def _record_view_soon(info_id, employee_id):
+    """The old CMS's own record of the look, written in the background: it can take seconds and nobody has to wait for it."""
+    import cms_write, threading
+
+    def go():
+        for i in range(3):
+            try:
+                return cms_write.record_personal_info_view(info_id, employee_id, 'Secure sign-in (password not shown)')
+            except Exception as e:
+                print('[secure-signin] CMS view record failed: ' + str(e)[:160])
+                time.sleep(2)
+    threading.Thread(target=go, daemon=True).start()
 
 
 @app.route('/api/personal-info/<int:info_id>/signin', methods=['POST'])
@@ -8103,10 +8129,7 @@ def personal_info_signin(info_id):
         return jsonify({'error': str(e)[:200]}), 502
     if r.get('need_permission'):
         return jsonify(dict(r, account_id=info['account_id'], site=sites[0]))
-    try:
-        cms_write.record_personal_info_view(info_id, who.get('employee_id'), 'Secure sign-in (password not shown)')
-    except Exception as e:
-        print('[secure-signin] CMS view record failed: ' + str(e)[:160])
+    _record_view_soon(info_id, who.get('employee_id'))
     return jsonify({'ticket': r.get('ticket'), 'sites': sites, 'expires_in': r.get('expires_in', 90)})
 
 
@@ -17584,7 +17607,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'login-website-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'fast-allow-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

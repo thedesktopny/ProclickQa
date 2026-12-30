@@ -14850,10 +14850,11 @@ async function pvAllowed(useUrl, askUrl, body, say){
   if(q.error) return {error: q.error};
   const until = Date.now() + 90000;
   while(Date.now() < until){
-    await new Promise(res => setTimeout(res, 1000));
+    await new Promise(res => setTimeout(res, 600));
     let x; try{ x = await API.get(`/api/permission-status?id=${q.request_id}&account_id=${q.account_id}`); }catch(e){ continue; }
     if(x.status === 'saved'){
       say('The customer allowed it.');
+      if(x.ticket) return x;            // ready to use: everything was checked before the question
       r = await post(useUrl, Object.assign({}, body, {permission_id: q.request_id}));
       return r.need_permission ? {error: r.message} : r;
     }
