@@ -7688,8 +7688,8 @@ def personal_info_reveal(info_id):
 _PI_SITES = {
     'amazon': ['amazon.com'], 'amazon uk': ['amazon.co.uk'], 'amazon ca': ['amazon.ca'],
     'amazon canada': ['amazon.ca'], 'gmail': ['google.com'], 'google': ['google.com'],
-    'youtube': ['google.com'], 'outlook': ['live.com', 'microsoft.com', 'microsoftonline.com', 'outlook.com'],
-    'hotmail': ['live.com', 'microsoft.com', 'outlook.com'], 'microsoft': ['live.com', 'microsoft.com', 'microsoftonline.com'],
+    'youtube': ['google.com'], 'outlook': ['outlook.com', 'live.com', 'microsoft.com', 'microsoftonline.com'],
+    'hotmail': ['outlook.com', 'live.com', 'microsoft.com', 'microsoftonline.com'], 'microsoft': ['live.com', 'microsoft.com', 'microsoftonline.com'],
     'yahoo': ['yahoo.com'], 'icloud': ['apple.com', 'icloud.com'], 'apple': ['apple.com'],
     'walmart': ['walmart.com'], 'aliexpress': ['aliexpress.com', 'aliexpress.us'],
     'ali express': ['aliexpress.com', 'aliexpress.us'], 'temu': ['temu.com'], 'target': ['target.com'],
@@ -8202,7 +8202,13 @@ def personal_info_phone_password(info_id):
         print('[phone-password] extension lookup failed: ' + str(e)[:160])
     if not ext:
         return jsonify({'error': 'Your CMS profile has no phone extension, so your call cannot be found.'}), 400
+    try:
+        info['title'] = _name_website(info)
+    except Exception as e:
+        print('[login] website not added to the name: ' + str(e)[:140])
     sites = _pi_sites(info['title'])
+    if not sites:                          # the customer must hear which website the password is for
+        return jsonify({'error': 'Open the website of this login first (in this Chrome), then press it again.'}), 400
     user, _pw, _how = _pi_parse(info['value'])
     if not user:
         user = _pi_user_only(info['value'])
@@ -8240,6 +8246,8 @@ def personal_info_add_by_phone(account_id):
         return jsonify({'error': 'Type the website and the email or user name.'}), 400
     if len(site) > 120 or len(user) > 200 or _re.search(r'\s', user):
         return jsonify({'error': 'That email or user name does not look right.'}), 400
+    if not _pi_sites(site):
+        return jsonify({'error': _NO_SITE % site[:60]}), 400
     label = 'Email' if '@' in user else 'User name'
     value = '%s: %s\n(password given by phone - kept in the vault, nobody saw it)' % (label, user)
     try:
@@ -8654,6 +8662,41 @@ _NO_SITE = 'We do not know which website "%s" is. In the first box, type the web
 _MOVED = 'The website is different, so the saved password is not used there. Type the password for it, or ask a manager to change the name.'
 
 
+def _login_log(action, account_id, info_id, **what):
+    """What was saved, for which website, which website was open - or why it was not saved. Never the password."""
+    who = _who() or {}
+    try:
+        conn = get_db(); c = conn.cursor()
+        c.execute("""INSERT INTO cms_audit (who, employee_id, action, table_name, row_id, before_json, after_json, committed)
+                     VALUES (%s, %s, %s, 'AccountPersonalInfo', %s, NULL, %s, TRUE)""",
+                  (who.get('name'), who.get('employee_id'), action, info_id, json.dumps(dict(what, account_id=account_id))))
+        conn.commit(); conn.close()
+    except Exception as e:
+        print('[login] log failed: ' + str(e)[:140])
+
+
+def _open_page():
+    """The website the agent has open, as the page sent it ("" when it is not a website address)."""
+    import re as _re
+    x = str((request.get_json(silent=True) or {}).get('page') or '').strip().lower()[:100]
+    return x if _re.fullmatch(r'([a-z0-9-]+\.)+[a-z]{2,}', x) or x == 'outlook' else ''
+
+
+def _name_website(info):
+    """An existing login whose name does not say which website it is ("trump acc") gets the website that is open, when
+    its password is set: "trump acc (trumpaccount.com)". Returns the name to use."""
+    import cms_write
+    page = _open_page()
+    if _pi_sites(info['title']) or not page:
+        return info['title']
+    title = ('%s (%s)' % ((info['title'] or '').strip()[:80], page)).strip()
+    if not _pi_sites(title):
+        return info['title']
+    cms_write.edit_personal_info(info['id'], title, info['value'], _who() or {})
+    _login_log('login_website_set', info['account_id'], info['id'], before=info['title'], title=title, open_page=page)
+    return title
+
+
 def _login_moved(info, title):
     """A login whose password nobody can see, renamed to another website: Sign in would type the
     password there. Only managers may do that without typing the password again."""
@@ -8704,6 +8747,7 @@ def personal_info_add_login(account_id):
     if not err and method == 'password' and not _pi_sites(site):
         err = _NO_SITE % site[:60]
     if err:
+        _login_log('login_not_saved', account_id, None, site=site[:80], open_page=_open_page(), why=err[:160])
         return jsonify({'error': err}), 400
     who = _who() or {}
     try:
@@ -8721,7 +8765,9 @@ def personal_info_add_login(account_id):
             cms_write.delete_personal_info(info_id, who)
         except Exception:
             pass
+        _login_log('login_not_saved', account_id, info_id, site=site[:80], open_page=_open_page(), why=str(e)[:160])
         return jsonify({'error': 'The password could not be saved in the vault, so the login was not added: ' + str(e)[:160]}), 400
+    _login_log('login_saved', account_id, info_id, site=site[:80], open_page=_open_page())
     return jsonify({'ok': True, 'info_id': info_id})
 
 
@@ -8784,8 +8830,14 @@ def personal_info_set_password(info_id):
     who = _who() or {}
     try:
         _vault_call('POST', '/api/cms/login-password', {'account_id': info['account_id'], 'ref': 'pi:%d' % info_id,
-                    'password': pw, 'site': info.get('title') or '', 'agent': who.get('name')})
+                    'password': pw, 'site': (info.get('title') if _pi_sites(info.get('title')) else _open_page() or info.get('title')) or '',
+                    'agent': who.get('name')})
+        try:                               # only now, so an older password is never tied to the website that is open
+            info['title'] = _name_website(info)
+        except Exception as e:
+            print('[login] website not added to the name: ' + str(e)[:140])
     except Exception as e:
+        _login_log('login_not_saved', info['account_id'], info_id, site=str(info.get('title') or '')[:80], open_page=_open_page(), why=str(e)[:160])
         return jsonify({'error': 'Not saved: ' + str(e)[:160]}), 400
     parts = _login_parts(info.get('value'))
     if parts and parts['method'] != 'password':      # it had no password until now: a normal login from here on
@@ -17658,7 +17710,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'speed-2'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'site-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
@@ -17768,7 +17820,7 @@ PORTAL_ALLOWED_PREFIXES = (
     '/api/media/', '/media/',
     '/api/phone-event/recent', '/api/phone-event/check',
     '/api/missed-calls', '/api/call-flow', '/api/dnd-check', '/api/why-failing',
-    '/api/waiting', '/api/queue-kinds', '/api/callbacks', '/api/call-search',
+    '/api/bank/', '/api/waiting', '/api/queue-kinds', '/api/callbacks', '/api/call-search',
     '/api/work-note-shape', '/api/sms-number-lookup', '/api/sms-numbers',
     '/api/calls/summary', '/api/agent-names', '/api/date-coverage',
     '/api/time-report', '/api/payroll', '/api/clock', '/api/sms/', '/api/personal-info', '/api/speed', '/api/cms-settings', '/api/teams', '/api/team-leaders',
@@ -18760,6 +18812,13 @@ try:
     _phone_watch_loop()
 except Exception as e:
     print('[vault] could not start the sweep: ' + str(e)[:140])
+
+# No sending money (bank websites): its own file. If it cannot start, the CMS runs without it.
+try:
+    import sys as _sys, bank_guard
+    bank_guard.setup(_sys.modules[__name__])
+except Exception as e:
+    print('[bank] not started: ' + str(e)[:200], flush=True)
 
 try:
     _phone_status_syncer()

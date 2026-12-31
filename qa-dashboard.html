@@ -14593,6 +14593,7 @@ function cuTab(which){
     const pf = r.profiles || [];
     setTimeout(() => pvSetup(pf.map(p => p.id)), 0);
     setTimeout(() => scLoad(), 0);
+    setTimeout(() => bgLoad(), 0);
     body.innerHTML = `
       <div class="card" style="padding:16px 18px;margin-bottom:14px;">
         <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
@@ -14620,6 +14621,7 @@ function cuTab(which){
         <div id="pv-log"></div>
       </div>
       <div class="card" id="sc-box" style="padding:16px 18px;margin-bottom:14px;display:none;"></div>
+      <div class="card" id="bg-box" style="padding:16px 18px;margin-bottom:14px;display:none;"></div>
       <div class="paygrid" style="margin-top:0;">
       <div class="card" style="padding:16px 18px;">
         <h2 class="payh">Cards on file</h2>
@@ -14715,6 +14717,30 @@ async function pvRefreshHosts(){
   pvStale = !!r && !Array.isArray(r.hosts);
   pvPaint();
 }
+/* The website the agent is on right now, for saving a login: taken from their open tabs, so nobody types it.
+   Search pages and the pages of sign-in companies are not a customer's website. */
+function pvSiteName(h){
+  h = String(h || '').toLowerCase(); const b = pvBase(h);
+  if(/^(accounts|mail|myaccount)\.google\.com$/.test(h)) return 'google.com';
+  if(/^(live|microsoftonline|microsoft|outlook|hotmail)\.com$/.test(b)) return 'Outlook';
+  if(/^(google|bing|duckduckgo|auth0|okta|onelogin|b2clogin|amazoncognito|gstatic|azurewebsites|myhellodesk|hellobuziness)\./.test(b) || !b.includes('.')) return '';
+  return b;
+}
+async function pvOpenSites(){
+  const r = await pvAsk({type: 'sites'}); if(!r) return {now: '', all: []};
+  const all = [...new Set((r.recent || r.hosts || []).map(pvSiteName).filter(Boolean))].slice(0, 6);
+  return {now: r.recent ? (pvSiteName(r.recent[0]) || '') : (all.length === 1 ? all[0] : ''), all};
+}
+let pvPageNow = '';
+async function pvFillSite(inputId, hintId){
+  const o = await pvOpenSites(), i = document.getElementById(inputId), hint = document.getElementById(hintId);
+  if(!i || !hint) return;
+  pvPageNow = o.now;
+  if(o.now && !i.value.trim()){ i.value = o.now; const n = i.parentElement.querySelectorAll('input')[1]; if(n && document.activeElement === i) n.focus(); }
+  const others = o.all.filter(x => x !== o.now);
+  hint.innerHTML = (o.now ? `🌐 Taken from the page you have open: <b>${esc(o.now)}</b>.` : (o.all.length ? '🌐 Which website is it?' : '🌐 Open the website in this Chrome and it is filled in by itself.'))
+    + others.map(x => ` <button class="cn-chip" style="font-size:11px;" onclick="document.getElementById('${inputId}').value=this.textContent">${esc(x)}</button>`).join('');
+}
 async function pvSetSite(btn){
   const title = btn.dataset.title || '';
   const site = prompt('Which website is "' + title + '"?\nType it like bhphotovideo.com');
@@ -14789,6 +14815,8 @@ function pvPhoneAddForm(){
     </div>
     <div id="pvp-msg" style="font-size:12px;margin-top:8px;"></div></div>`;
   document.getElementById('pvp-site').focus();
+  document.getElementById('pvp-msg').insertAdjacentHTML('beforebegin', '<div class="payhint" id="pvp-page" style="margin:6px 0 0;"></div>');
+  pvFillSite('pvp-site', 'pvp-page');
 }
 async function pvPhoneAdd(){
   const btn = document.getElementById('pvp-go'), msg = document.getElementById('pvp-msg');
@@ -14797,7 +14825,7 @@ async function pvPhoneAdd(){
   if(!site || !user){ say('Type the website and their email or user name.', true); return; }
   if(!confirm('You must be on the phone with this customer right now.\n\nTheir call goes to the secure AI line: they tell the AI the password for ' + site + ' (you hear hold music), then they come back to you.\n\nGo ahead?')) return;
   btn.disabled = true; btn.textContent = 'Moving the call…'; say('');
-  let r; try{ r = await API.post(`/api/customers/${cuData.account.id}/phone-login`, {site, user}); }catch(e){ r = {error: e.message}; }
+  let r; try{ r = await API.post(`/api/customers/${cuData.account.id}/phone-login`, {site, user, page: pvPageNow}); }catch(e){ r = {error: e.message}; }
   if(!r || r.error){ say((r && r.error) || 'Could not start.', true); btn.disabled = false; btn.textContent = '📞 Call for the password'; return; }
   btn.textContent = 'With the AI…';
   say('The customer is on the secure AI line telling it the password — you will hear them again when it is done.');
@@ -14814,9 +14842,11 @@ async function pvPhoneAdd(){
   await cuOpen(aid); cuTab('other');
 }
 async function pvPhone(id, btn){
-  if(!confirm('You must be on the phone with this customer right now.\n\nTheir call goes to the secure AI line: they tell the AI the password (you hear hold music and nothing else), then they come back to you.\n\nGo ahead?')) return;
+  const page = (await pvOpenSites()).now, known = (pvSites[id] || [])[0], site = known || page;
+  if(!site){ pvNote(btn, 'bad', 'Open the website of this login first (in this Chrome), then press it again.'); return; }
+  if(!confirm('You must be on the phone with this customer right now.\n\nTheir call goes to the secure AI line: they tell the AI the password for ' + site + ' (you hear hold music and nothing else), then they come back to you.\n\nGo ahead?')) return;
   btn.disabled = true; const label = btn.textContent; btn.textContent = 'Moving the call…';
-  let r; try{ r = await API.post(`/api/personal-info/${id}/phone-password`, {}); }catch(e){ r = {error: e.message}; }
+  let r; try{ r = await API.post(`/api/personal-info/${id}/phone-password`, {page}); }catch(e){ r = {error: e.message}; }
   if(r.error){ pvNote(btn, 'bad', r.error); btn.disabled = false; btn.textContent = label; return; }
   pvNote(btn, 'run', 'The customer is on the secure AI line telling it the password — you will hear them again when it is done.');
   btn.textContent = 'With the AI…';
@@ -14886,6 +14916,24 @@ async function pvSignIn(id, btn){
    this page only ever sees "Visa •••• 4242". "💳 Use" fills the checkout page
    open in the incognito window (number, expiry, CVV, name, ZIP — the number and
    CVV show as dots). A box it misses: right-click it → "ProClick card". */
+/* No sending money: on this customer's bank the agents' extension blocks sending money until the
+   customer presses 1. Managers switch it; agents only see that it is on. */
+async function bgLoad(set){
+  const box = document.getElementById('bg-box');
+  if(!box || !cuData) return;
+  const aid = cuData.account.id, u = `/api/customers/${aid}/bank-guard`;
+  let r; try{ r = set === undefined ? await API.get(u) : await API.post(u, {on: set}); }catch(e){ return; }
+  if(!cuData || cuData.account.id !== aid) return;
+  if(r.error){ if(set !== undefined) showToast(r.error, true); return; }
+  if(!r.on && !r.manager){ box.style.display = 'none'; return; }
+  box.style.display = '';
+  box.innerHTML = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <h2 class="payh" style="margin:0;">🏦 No sending money${r.on ? ' — ON' : ''}</h2>
+      ${r.manager ? `<button class="btn btn-outline" onclick="bgLoad(${r.on ? 'false' : 'true'})">${r.on ? 'Turn off' : 'Turn on'}</button>` : ''}
+    </div>
+    <div class="payhint" style="margin-top:6px;">${r.on ? 'On this customer\'s bank, sending money or adding someone to pay is blocked until the customer presses 1 on the phone.'
+      : 'Turn on if the customer asked that agents may not send money from their bank without their OK.'}</div>`;
+}
 async function scLoad(){
   const box = document.getElementById('sc-box');
   if(!box || !cuData) return;
@@ -15253,6 +15301,7 @@ function piLoginForm(box, id, site, l){
         <input id="pl-to-${k}" class="cms-in" style="flex:1;min-width:160px;" maxlength="40" autocomplete="off" value="${esc(l.to || '')}">
       </div>
       <input id="pl-note-${k}" class="cms-in" style="width:100%;box-sizing:border-box;margin-top:8px;" maxlength="300" placeholder="Note (optional) — not the password" value="${esc(l.note || '')}">
+      ${id ? '' : `<div class="payhint" style="margin:6px 0 0;" id="pl-page-${k}"></div>`}
       <div class="payhint" style="margin:6px 0 0;" id="pl-hint-${k}"></div>
       <div id="pl-err-${k}" style="color:var(--red);font-size:12px;min-height:14px;margin-top:4px;"></div>
       <div style="display:flex;gap:6px;justify-content:flex-end;">
@@ -15260,6 +15309,7 @@ function piLoginForm(box, id, site, l){
         <button class="btn btn-primary" style="font-size:12px;" id="pl-save-${k}" onclick="piSaveLogin(${id || 'null'})">Save login</button></div></div>`;
   piHow(k);
   document.getElementById('pl-site-' + k).focus();
+  if(!id) pvFillSite('pl-site-' + k, 'pl-page-' + k);
 }
 function piHow(k){
   const g = n => document.getElementById('pl-' + n + '-' + k), m = g('how').value, to = g('to');
@@ -15280,7 +15330,7 @@ async function piSaveLogin(id){
   if(!site || !user){ err.textContent = 'Type the website and the email or user name.'; return; }
   if(!id && method === 'password' && !password){ err.textContent = 'Type the password, or choose how the customer logs in without one.'; return; }
   g('save').disabled = true; err.textContent = '';
-  const body = {site, user, method, password, to, note};
+  const body = {site, user, method, password, to, note, page: pvPageNow};
   let r; try{ r = id ? await API.patch('/api/personal-info/' + id + '/login', body)
                      : await API.post(`/api/customers/${cuData.account.id}/login`, body); }catch(e){ r = {error: e.message}; }
   g('pw').value = '';
@@ -15298,13 +15348,17 @@ function pvSetPwForm(id){
       <button class="btn btn-primary" style="font-size:12px;" onclick="pvSetPw(${id})">Save to vault</button>
       <button class="btn btn-secondary" style="font-size:12px;" onclick="this.closest('[id^=pi-]').style.display='none'">Cancel</button>
       <span id="pw-err-${id}" style="color:var(--red);font-size:12px;"></span></div>
+    <div class="payhint" id="pw-page-${id}" style="margin:6px 0 0;"></div>
     <div class="payhint" style="margin:6px 0 0;">Saved only in the secure vault — nobody can see it afterwards; Sign in uses it.</div>`;
   document.getElementById('pw-new-' + id).focus();
+  pvOpenSites().then(o => { const e = document.getElementById('pw-page-' + id), known = (pvSites[id] || [])[0]; pvPageNow = o.now; if(!e) return;
+    e.innerHTML = known ? `🌐 The password for <b>${esc(known)}</b>.` : o.now ? `🌐 Taken from the page you have open: this login is for <b>${esc(o.now)}</b>.` : '🌐 Which website is this login for? Open it in this Chrome first, then press Set password again.'; });
 }
 async function pvSetPw(id){
   const i = document.getElementById('pw-new-' + id), password = i.value;
   if(!password){ document.getElementById('pw-err-' + id).textContent = 'Type the new password.'; return; }
-  let r; try{ r = await API.post('/api/personal-info/' + id + '/password', {password}); }catch(e){ r = {error: e.message}; }
+  if(!(pvSites[id] || [])[0] && !pvPageNow){ document.getElementById('pw-err-' + id).textContent = 'Open the website of this login in this Chrome first, then press Set password again.'; return; }
+  let r; try{ r = await API.post('/api/personal-info/' + id + '/password', {password, page: pvPageNow}); }catch(e){ r = {error: e.message}; }
   i.value = '';
   if(!r || r.error){ document.getElementById('pw-err-' + id).textContent = (r && r.error) || 'Not saved.'; return; }
   showToast('New password saved in the vault');
