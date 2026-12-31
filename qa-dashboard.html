@@ -1207,6 +1207,37 @@ input[type="checkbox"]:focus-visible{ box-shadow:0 0 0 3px rgba(123,108,246,.2);
   .sx-thread{min-height:300px;max-height:420px;}
 }
 .clk-brk{font-size:12px;color:var(--text);margin:6px 0 4px;line-height:1.4;padding:5px 8px;border-radius:8px;background:rgba(255,255,255,.05);}
+/* Logins & cards, the new page */
+#ax{font-size:14px;line-height:1.45;color:var(--text);}
+#ax [hidden]{display:none;}
+.ax-top{display:flex;flex-wrap:wrap;background:var(--surface);border:1px solid var(--border);border-radius:12px;margin-bottom:16px;}
+.ax-top>div{flex:1 1 230px;padding:13px 18px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;}
+.ax-top span{font-size:12.5px;color:var(--text2);} .ax-top b{font-size:15px;font-weight:600;}
+.ax-cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;} .ax-main{flex:999 1 560px;min-width:0;}
+.ax-side{flex:1 1 290px;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px 18px;box-sizing:border-box;}
+.ax-side h2{margin:0 0 10px;font-size:16px;font-weight:650;}
+.ax-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px;} .ax-filters{display:flex;flex-wrap:wrap;gap:6px;}
+.ax-f,.ax-btn{font:600 14px 'Inter',sans-serif;min-height:42px;border-radius:10px;padding:0 15px;cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--text2);}
+.ax-f.on{background:var(--text);border-color:var(--text);color:var(--surface);}
+.ax-btn{min-width:142px;} .ax-line{color:var(--text);border-color:var(--text3);background:transparent;} .ax-go{background:#3555D6;border-color:#3555D6;color:#fff;} .ax-red{color:var(--red);}
+.ax-dots{min-width:0;} .ax-none{visibility:hidden;} .ax-btn:disabled{opacity:.5;cursor:default;} .ax-line:hover:not(:disabled){border-color:var(--accent);} .ax-go:hover:not(:disabled){background:#2B46B8;}
+#ax button:focus-visible,#ax summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px;}
+.ax-list{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;}
+.ax-row{padding:13px 18px;border-bottom:1px solid var(--border);} .ax-row:last-child{border-bottom:0;} .ax-row.live{background:var(--surface2);}
+.ax-in{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;}
+.ax-tile{width:40px;height:40px;border-radius:10px;background:var(--surface2);color:var(--text2);display:grid;place-items:center;font-weight:700;font-size:15px;flex:none;}
+.ax-nm{flex:1 1 200px;min-width:0;overflow-wrap:anywhere;} .ax-nm b{display:block;font-size:16px;font-weight:650;} .ax-nm span{font-size:13px;color:var(--text2);}
+.ax-st{flex:0 1 190px;font-size:13.5px;font-weight:600;color:var(--text2);} .ax-st.ok,.ax-ev .ok{color:var(--green);} .ax-st.warn,.ax-ev .warn{color:var(--yellow);} .ax-st.bad,.ax-ev .bad{color:var(--red);}
+.ax-menu{display:flex;flex-wrap:wrap;gap:8px;padding:12px 0 2px 54px;} .ax-row>[data-keep]{padding:10px 0 2px;}
+.ax-box{margin-top:12px;border-radius:10px;padding:14px 16px;background:var(--surface);border:1px solid var(--border);border-top:4px solid var(--accent);} .ax-box.ok{border-top-color:var(--green);} .ax-box.warn{border-top-color:var(--yellow);} .ax-box.bad{border-top-color:var(--red);}
+.ax-box>b{font-size:17px;font-weight:650;} .ax-box p{margin:3px 0 0;color:var(--text2);} .ax-box details{margin-top:8px;font-size:12.5px;color:var(--text2);} .ax-box summary{cursor:pointer;}
+.ax-box ol{list-style:none;display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 0;padding:0;} .ax-box li{flex:1 1 110px;font-size:13px;font-weight:600;color:var(--text2);border-top:6px solid var(--border);padding-top:6px;} .ax-box li.past{border-color:var(--green);} .ax-box li.now{border-color:var(--accent);color:var(--text);}
+.ax-ev{display:grid;grid-template-columns:70px minmax(0,1fr);gap:10px;padding:8px 0;} .ax-ev time{font-size:12.5px;color:var(--text2);} .ax-ev b{display:block;font-weight:600;overflow-wrap:anywhere;} .ax-ev span{font-size:13px;color:var(--text2);} .ax-ev small{display:block;font-size:12px;color:var(--text2);overflow-wrap:anywhere;}
+.ax-link{background:none;border:0;padding:8px 0;font:600 13px 'Inter',sans-serif;color:var(--accent);cursor:pointer;text-decoration:underline;text-align:left;} html:not([data-theme="light"]) .ax-link{color:#93A6FF;}
+.ax-dim{color:var(--text2);margin:0;} .ax-empty{padding:26px 18px;margin:0;color:var(--text2);} .ax-say{font-size:13.5px;color:var(--text2);} .ax-say:not(:empty){padding:0 0 10px;}
+.ax-picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px;} .ax-pick{font:inherit;text-align:left;min-height:62px;padding:10px 15px;border-radius:12px;border:1px solid var(--text3);background:var(--surface);color:var(--text);cursor:pointer;} .ax-pick:hover{border-color:var(--accent);} .ax-pick b{display:block;font-size:15px;} .ax-pick span{font-size:13px;color:var(--text2);}
+.ax-more{margin-top:14px;background:var(--surface);border:1px solid var(--border);border-radius:12px;} .ax-more>summary{padding:14px 18px;font-weight:600;cursor:pointer;} .ax-more .ax-row{border-top:1px solid var(--border);border-bottom:0;}
+@media (max-width:700px){.ax-menu{padding-left:0;} .ax-st{flex-basis:100%;order:3;} .ax-btn{order:4;} .ax-in .ax-btn{flex:1 1 130px;}}
 </style>
 </head>
 <body>
@@ -14590,11 +14621,14 @@ function cuTab(which){
       </div>`).join('');
   }
   else {
+    let old = false; try{ old = !!localStorage.getItem('ax_old'); }catch(e){}
+    const axMay = !!(r.access && r.access.view);
+    if(axMay && !old){ try{ axRender(body, r); return; }catch(e){ console.error('new logins page', e); } }
     const pf = r.profiles || [];
     setTimeout(() => pvSetup(pf.map(p => p.id)), 0);
     setTimeout(() => scLoad(), 0);
     setTimeout(() => bgLoad(), 0);
-    body.innerHTML = `
+    body.innerHTML = `${axMay ? '<button class="btn btn-outline" style="font-size:12px;margin-bottom:10px;" onclick="axOld(false)">Use the new page</button>' : ''}
       <div class="card" style="padding:16px 18px;margin-bottom:14px;">
         <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
           <h2 class="payh" style="margin:0;">Saved logins &amp; info</h2>
@@ -14646,6 +14680,229 @@ function cuTab(which){
   }
 }
 
+
+/* ═══ Logins & cards, the new page (Dec 31 2026) ═══════════════════════════
+   One list: every login, card and the Social Security number is a row that says in words how it stands
+   and has one main button. What happens is told step by step, always with what to do next.
+   The work itself is done by the same functions as before (pvSignIn, scUse, pvPhone…): they talk to a
+   button that is not on the page, and AX shows what they report. What a person may use comes from the
+   server (r.access), so agents never see a feature that is not switched on for them. If this page ever
+   fails to draw, the old one is shown instead (cuTab). */
+const AX = {f: 'all', logins: [], cards: [], uses: [], fills: [], refs: {}, live: {}, now: '', all: false, bank: null, call: undefined, open: {}, sites: false, acct: 0, turn: 0};
+const axOn = () => !!document.getElementById('ax');
+const axIs = k => !!(cuData && cuData.access && cuData.access[k]);
+function axRender(body, r){
+  if(AX.acct !== r.account.id) Object.assign(AX, {f: 'all', refs: {}, live: {}, cards: [], uses: [], fills: [], bank: null, call: undefined, open: {}, all: false, sites: false});
+  AX.acct = r.account.id; AX.logins = r.profiles || []; const turn = ++AX.turn;
+  const old = r.credentials || [], pay = r.cards || [];
+  body.innerHTML = `<div id="ax">
+    <div class="ax-top" id="ax-top"></div>
+    <div class="ax-cols"><div class="ax-main">
+      <div class="ax-bar"><div class="ax-filters" id="ax-filters"></div>
+        <button class="ax-btn ax-line" id="ax-addbtn" aria-expanded="false" onclick="axAdd()">Add login or card</button></div>
+      <div id="ax-add" hidden></div><div id="pi-add"></div><div id="sc-phone" class="ax-say"></div>
+      <div class="ax-list" id="ax-list"></div>
+      ${old.length ? `<details class="ax-more"><summary>Older stored logins (${old.length})</summary>${old.map(c => `<div class="ax-row"><div class="ax-in">
+          <div class="ax-nm"><b>${esc(c.title)}</b><span>${esc(c.website || '')} added ${cuDate(c.added)}</span></div>
+          <button class="ax-btn ax-line" onclick="cuCredOpen(${c.id})">Show</button></div><div id="cred-${c.id}" style="display:none;"></div></div>`).join('')}</details>` : ''}
+      ${pay.length ? `<details class="ax-more"><summary>Cards for paying ProClick (${pay.length})</summary>${pay.map(c => `<div class="ax-row"><div class="ax-in">
+          <div class="ax-nm"><b>${esc(c.brand)} ending ${esc(c.last4)}</b><span>Added ${cuDate(c.added)}${c.last_used ? ', last used ' + cuDate(c.last_used) : ''}</span></div>
+          <button class="ax-btn ax-line ax-red" onclick="cuCardRemove(${c.id}, this)">Remove</button></div></div>`).join('')}</details>` : ''}
+    </div>
+    <div class="ax-side"><h2>What happened</h2><div id="ax-log"><p class="ax-dim">Loading…</p></div></div></div>
+    <button class="ax-link" onclick="axOld()">Use the old page</button></div>`;
+  axTop(); axList(); axLoad(turn);
+}
+async function axLoad(turn){
+  const ids = AX.logins.map(p => p.id), aid = AX.acct, same = () => axOn() && AX.turn === turn;
+  const got = (p, f) => p.then(x => { if(same()){ f(x || {}); axList(); axTop(); axLog(); } }, () => {});
+  got(ids.length ? API.post('/api/personal-info/sites', {ids}) : Promise.resolve({}), r => {
+    pvSites = r.sites || {}; pvNoPw = new Set((r.nopw || []).map(String)); pvHow = r.how || {}; AX.who = r.who || {}; AX.sites = true; });
+  axBadges(); axCards(); axFills(); axBank(); axHosts(turn); axCall(turn);
+}
+async function axBadges(){ const a = AX.acct; try{ const r = await API.get(`/api/customers/${a}/phone-pws`); if(axOn() && AX.acct === a){ AX.refs = r.refs || {}; axList(); } }catch(e){} }
+async function axCards(){ const a = AX.acct; try{ const r = await API.get(`/api/customers/${a}/secure-cards`); if(axOn() && AX.acct === a){ AX.cards = r.cards || []; AX.uses = r.uses || []; AX.vault = !!r.enabled; axList(); axLog(); } }catch(e){} }
+async function axFills(){ const a = AX.acct; try{ const r = await API.get(`/api/customers/${a}/signin-log` + (AX.all ? '?all=1' : '')); if(axOn() && AX.acct === a){ AX.fills = r.fills || []; AX.loaded = true; axLog(); } }catch(e){} }
+async function axBank(set){
+  const a = AX.acct, u = `/api/customers/${a}/bank-guard`; if(!axIs('money')) return;
+  let r; try{ r = set === undefined ? await API.get(u) : await API.post(u, {on: set}); }catch(e){ return; }
+  if(r.error){ if(set !== undefined) showToast(r.error, true); return; }
+  if(axOn() && AX.acct === a){ AX.bank = r; axTop(); }
+}
+async function axHosts(turn){              // which websites are open, asked every 3 seconds while this page is up
+  while(axOn() && AX.turn === turn){
+    if(!document.hidden){
+      const r = await pvAsk({type: 'sites'});
+      if(!axOn() || AX.turn !== turn) return;
+      pvHasExt = !!r; pvOpenHosts = (r && r.hosts) || []; pvIncog = !r || r.incognito !== false; pvStale = !!r && !Array.isArray(r.hosts); AX.asked = true;
+      const all = (r && (r.recent || r.hosts) || []); AX.now = all.map(pvSiteName).find(Boolean) || '';
+      const key = JSON.stringify([pvHasExt, pvOpenHosts, pvIncog, pvStale, AX.now]);
+      if(key !== AX.key){ AX.key = key; axTop(); axList(); }
+    }
+    await new Promise(z => setTimeout(z, 3000));
+  }
+}
+async function axCall(turn){
+  while(axOn() && AX.turn === turn){
+    if(!document.hidden){ try{ const r = await API.get('/api/my-call'); if(!axOn() || AX.turn !== turn) return;
+      const p = r.call ? String(r.call.phone || '').replace(/\D/g, '').slice(-10) : null, k = r.call ? p : ''; if(k !== AX.call){ AX.call = k; axTop(); } }catch(e){} }
+    await new Promise(z => setTimeout(z, 6000));
+  }
+}
+const axPhone = p => p && p.length === 10 ? `(${p.slice(0, 3)}) ${p.slice(3, 6)}-${p.slice(6)}` : p;
+function axTop(){
+  const el = document.getElementById('ax-top'); if(!el || !cuData) return;
+  const a = cuData.account, mine = [a.phone, a.mobile, a.home_phone, a.other_phone].filter(Boolean).map(x => String(x).replace(/\D/g, '').slice(-10));
+  const call = AX.call === undefined ? 'Checking…' : AX.call === '' ? 'You are not on a call' : mine.includes(AX.call) ? 'Yes, from ' + axPhone(AX.call) : (axPhone(AX.call) || 'Hidden number') + ', not a number of this customer';
+  const web = !AX.asked ? 'Checking…' : !pvHasExt ? 'ProClick Secure Fill is not in this Chrome' : pvStale ? 'Press F5 to refresh this page' : AX.now || 'None. Open the customer\'s website';
+  const b = AX.bank, cell = (t, v, x) => `<div><span>${t}</span><b>${v}</b>${x || ''}</div>`;
+  el.innerHTML = cell('On the call', esc(call)) + cell('Website open in your Chrome', esc(web)) + (axIs('money') && b ? cell('Sending money from their bank',
+    b.on ? 'Blocked until they press 1' : 'Not blocked', (b.testing && b.on ? '<span>Testing: managers only, agents are not blocked yet</span>' : '') +
+    (b.manager ? `<button class="ax-link" onclick="axBank(${!b.on})">${b.on ? 'Turn the block off' : 'Block it'}</button>` : '')) : '');
+}
+// how one login stands: what to say, and the one main button
+function axState(p){
+  const id = String(p.id), sites = pvSites[id] || [], how = pvHow[id], ref = AX.refs['pi:' + id], phone = axIs('phone');
+  if(!AX.sites) return {say: '', cls: ''};
+  if(how) return {say: ({email: 'They get a code by email', text: 'They get a code by text', account: 'They log in with ' + how.with}[how.method] || how.with), act: 'How to log in', go: `axHow(${p.id})`};
+  if(pvNoPw.has(id) && !ref) return phone && (sites.length || AX.now) ? {say: 'No password saved yet', cls: 'warn', act: 'Get it by phone', go: `axPhoneGet(${p.id}, this)`} : {say: 'No password saved yet', cls: 'warn', act: 'Type the password', go: `axMenu(${p.id}, 'pw')`};
+  if(!sites.length) return portalIsManager ? {say: 'Which website is this?', cls: 'warn', act: 'Set the website', go: `axSetSite(${p.id})`} : {say: 'Website not known. Ask a manager to set it', cls: 'warn'};
+  const off = say => ({say, act: 'Sign in', dis: true});
+  if(!AX.asked) return off('');
+  if(!pvHasExt) return off('ProClick Secure Fill is not in this Chrome');
+  if(pvStale) return off('Press F5 to refresh this page');
+  if(!pvIncog) return off('Turn on "Allow in Incognito" for ProClick Secure Fill');
+  return pvMatch(sites) ? {say: 'Ready. This website is open', cls: 'ok', act: 'Sign in', go: `axSign(${p.id})`, main: true} : off('Open ' + sites[0] + ' first');
+}
+function axList(){
+  const el = document.getElementById('ax-list'), fl = document.getElementById('ax-filters'); if(!el || !cuData) return;
+  // someone is typing or reading inside a row: only the words and buttons change, the open box stays
+  const keep = {}; el.querySelectorAll('[data-keep]').forEach(x => { keep[x.id] = x; }); const at = document.activeElement;
+  const F = [['all', 'Everything'], ['login', 'Logins'], ['card', 'Cards']].concat(axIs('phone') ? [['ssn', 'Social Security']] : []);
+  fl.innerHTML = F.map(([k, t]) => `<button class="ax-f${AX.f === k ? ' on' : ''}" aria-pressed="${AX.f === k}" onclick="AX.f='${k}';axList()">${t}</button>`).join('');
+  const show = k => AX.f === 'all' || AX.f === k, rows = [];
+  const row = (key, mark, name, sub, s, extra) => { const l = AX.live[key], busy = l && l.busy; return {ready: !!s.main || !!busy, html: `<div class="ax-row${l ? ' live' : ''}"><div class="ax-in"><div class="ax-tile" aria-hidden="true">${mark}</div>
+      <div class="ax-nm"><b>${esc(name)}</b><span>${sub}</span></div><div class="ax-st ${s.cls || ''}">${esc(s.say || '')}</div>
+      ${s.act ? `<button class="ax-btn ${s.main ? 'ax-go' : 'ax-line'}" ${busy || s.dis ? 'disabled' : ''} onclick="${s.go || ''}">${busy ? 'Working…' : s.act}</button>` : '<span class="ax-btn ax-none"></span>'}
+      ${extra ? `<button class="ax-btn ax-line ax-dots" aria-label="More for ${esc(name)}" aria-expanded="${!!AX.open[key]}" onclick="AX.open['${key}']=!AX.open['${key}'];axList()">More</button>` : ''}</div>
+      ${AX.open[key] ? `<div class="ax-menu">${extra}</div>` : ''}<div class="ax-live" aria-live="polite">${l ? axLive(l, key) : ''}</div><div id="${key}" data-keep style="display:none;"></div></div>`}; };
+  if(show('login')) AX.logins.forEach(p => {
+    const s = axState(p), ref = AX.refs['pi:' + p.id], who = (AX.who || {})[p.id] || (pvHow[p.id] || {}).user, inVault = !!ref;
+    const where = ref ? (ref.source === 'typed' ? 'Password in the vault, nobody can see it' : ref.once ? 'Password given by phone, for this time only' : 'Password given by phone, nobody can see it') : '';
+    const t = esc(p.title).replace(/'/g, '&#39;');
+    rows.push(row('pi-' + p.id, esc((p.title || '?').trim().charAt(0).toUpperCase()), p.title, [who && esc(who), where].filter(Boolean).join('<br>') || `Added ${cuDate(p.added)}${p.by ? ' by ' + esc(p.by) : ''}`, s,
+      `<button class="ax-btn ax-line" onclick="piOpen(${p.id})">${inVault || pvHow[p.id] ? 'Details and edit' : 'Show'}</button>
+       <button class="ax-btn ax-line" onclick="axMenu(${p.id}, 'pw')">Set a new password</button>
+       ${axIs('phone') && !pvHow[p.id] ? `<button class="ax-btn ax-line" onclick="axPhoneGet(${p.id}, this)">New password by phone</button>` : ''}
+       ${portalIsManager ? `<button class="ax-btn ax-line ax-red" data-title="${t}" onclick="piDelete(${p.id}, this)">Delete</button>` : ''}`));
+  });
+  if(show('card')) AX.cards.forEach(c => rows.push(row('card-' + c.id, '••', c.brand + ' ending ' + c.last4, `Expires ${esc(c.exp)}${c.once ? '<br>Just for this time, erased after an hour' : c.last_used ? '<br>Last used ' + cuDate(c.last_used) : ''}`,
+    c.expired ? {say: 'This card has expired', cls: 'bad'} : AX.asked && !pvHasExt ? {say: 'ProClick Secure Fill is not in this Chrome', act: 'Use this card', dis: true} : {say: 'Go to the checkout page first', act: 'Use this card', go: `axUse(${c.id})`},
+    portalIsManager ? `<button class="ax-btn ax-line ax-red" onclick="scRemove(${c.id}, this)">Remove this card</button>` : '')));
+  rows.sort((a, b) => b.ready - a.ready);
+  let html = rows.map(x => x.html).join('');
+  if(axIs('phone') && show('ssn')) html += `<div class="ax-row" id="ax-ssn" data-keep><div class="ax-in"><div class="ax-tile" aria-hidden="true">ID</div><div class="ax-nm"><b>Social Security number</b><span>Never saved. They say it on the secure line, and it is wiped after 30 minutes</span></div>
+      <div class="ax-st" id="ssn-st"></div><button class="ax-btn ax-line" onclick="ssnByPhone(this)">Ask by phone</button><button class="ax-btn ax-go" id="ssn-fill" style="display:none" onclick="ssnFill(this)">Fill it in</button><button class="ax-btn ax-line ax-red" id="ssn-erase" style="display:none" onclick="ssnErase()">Erase now</button></div></div>`;
+  el.innerHTML = html || `<p class="ax-empty">${AX.f === 'card' ? 'No cards saved yet.' : 'Nothing saved for this customer yet.'} Press "Add login or card".</p>`;
+  for(const id in keep){ const n = document.getElementById(id); if(n) n.replaceWith(keep[id]); }
+  if(at && at !== document.activeElement && el.contains(at)) at.focus();
+  if(axIs('phone') && show('ssn') && !keep['ax-ssn']) ssnStatus();
+}
+/* ── what is going on right now ── */
+const AX_DONE = [
+  [/asked for a code/i, 'warn', 'The website asked for a code', 'Ask the customer for it and type it on the website.'],
+  [/wrong password/i, 'warn', 'The website said the password is wrong', 'Get the right one from the customer, then press More and set a new password.'],
+  [/captcha/i, 'warn', 'The website shows a puzzle', 'Solve it on the website, then press Sign in again.'],
+  [/account locked/i, 'warn', 'The website locked this account', 'The customer has to unlock it with the website.'],
+  [/couldn.t find the login box/i, 'bad', 'The login box was not found', 'Open the sign in page on the website, then press Sign in again.'],
+  [/didn.t take the filled text/i, 'bad', 'The website did not take the password', 'Reload the website and press Sign in again.'],
+  [/already signed in/i, 'ok', 'Someone is already signed in there', 'Check that it is this customer\'s account.'],
+  [/^worked/i, 'ok', 'You are signed in', 'Continue on the website.'],
+  [/unclear/i, 'warn', 'Look at the website', 'It is not clear if the sign in worked.'],
+  [/^stopped before/i, 'warn', 'It stopped before it was finished', 'Keep the website open and press Sign in again.'],
+  [/^not allowed.*(press|2|no\b|said)/i, 'bad', 'The customer said no', 'Talk to them before you ask again.'],
+  [/no answer from the customer/i, 'warn', 'The customer did not press anything', 'Tell them they will hear a question, then try again.'],
+  [/not approved for this account/i, 'bad', 'This phone is not approved', 'They can approve it from their main number, under "Approved phone numbers".'],
+  [/cannot be asked right now|not on a call|only while you are on a call/i, 'bad', 'You are not on a call with this customer', 'Call them first, or ask a manager.'],
+  [/password saved by phone/i, 'ok', 'The password is saved', 'Nobody heard it. Press Sign in to use it.'],
+  [/^not saved/i, 'bad', 'The password was not saved', 'Nothing was changed. You can try again.'],
+  [/stopped responding/i, 'warn', 'The website stopped answering', 'Reload the website and press Sign in again.'],
+  [/did not answer/i, 'bad', 'ProClick Secure Fill did not answer', 'Press F5 on this page and try again.']];
+function axLive(l, key){
+  const X = {run: 'run', ok: 'ok', warn: 'warn', bad: 'bad'}[l.tone] || 'run';
+  const steps = l.kind === 'login' && l.busy ? (l.asked ? ['Asking the customer', 'They said yes', 'Signing in', 'Done'] : ['Signing in', 'Done']) : null, at = l.asked ? l.stage : Math.max(0, l.stage - 2);
+  return `<div class="ax-box ${X}"><b>${esc(l.head)}</b><p>${l.html || esc(l.next || '')}</p>${steps ? `<ol>${steps.map((s, i) => `<li class="${i < at ? 'past' : i === at ? 'now' : ''}">${s}</li>`).join('')}</ol>` : ''}
+    ${l.detail ? `<details><summary>Details</summary>${esc(l.detail)}</details>` : ''}${l.busy ? '' : `<button class="ax-link" onclick="delete AX.live['${key}'];axList()">Close</button>`}</div>`;
+}
+function axSay(key, patch){ AX.live[key] = Object.assign({}, AX.live[key], patch); axList(); }
+// the old functions report here (pvNote): t = "Asking the customer…", "Signing in (3s) — …", or the result
+function axHear(key, tone, t){
+  const l = AX.live[key] || {};
+  if(tone === 'run'){
+    if(/^asking the customer/i.test(t)) return axSay(key, {tone, asked: true, stage: 0, head: 'Asking the customer', next: 'They hear the question on the phone. Wait for them to press 1.'});
+    if(/allowed it/i.test(t)) return axSay(key, {tone, stage: 1, head: 'They said yes', next: 'Signing in now.'});
+    if(/secure ai line/i.test(t)) return axSay(key, {tone, head: 'The customer is on the secure line', next: 'You hear hold music. They come back by themselves when it is done.'});
+    const agent = /waiting for the agent|wants a security check/i.test(t);
+    return axSay(key, {tone, stage: 2, head: agent ? 'Solve the puzzle on the website' : 'Signing in', next: agent ? 'The sign in goes on by itself after that.' : 'Do not touch the website for a few seconds.', detail: ''});
+  }
+  const m = AX_DONE.find(x => x[0].test(t));
+  axSay(key, m ? {tone: m[1], head: m[2], next: m[3], detail: t, html: ''} : {tone, head: tone === 'ok' ? 'Done' : 'Not done', next: t, detail: '', html: ''});
+}
+function axGhost(id, title){               // a button for the old functions to talk to; it is never on the page
+  const w = document.createElement('div'), b = document.createElement('button'); w.appendChild(b); b.dataset.pi = id; b.dataset.title = title || ''; b.dataset.ax = 'pi-' + id; return b; }
+async function axSign(id){
+  const key = 'pi-' + id; if((AX.live[key] || {}).busy) return;
+  AX.live[key] = {kind: 'login', busy: true, stage: 2, tone: 'run', head: 'Starting', next: 'One moment.'}; axList();
+  try{ await pvSignIn(id, axGhost(id)); }catch(e){ axHear(key, 'bad', e.message); }
+  const l = AX.live[key]; if(l){ if(l.tone === 'run') Object.assign(l, {tone: 'warn', head: 'It did not start', next: 'Open the website first, then press Sign in again.'}); l.busy = false; axList(); }
+  axFills();
+}
+async function axPhoneGet(id, el){
+  const key = 'pi-' + id; if((AX.live[key] || {}).busy) return;
+  AX.live[key] = {kind: 'phone', busy: true, tone: 'run', head: 'Moving the call', next: 'One moment.'}; axList();
+  try{ await pvPhone(id, axGhost(id)); }catch(e){ axHear(key, 'bad', e.message); }
+  const l = AX.live[key]; if(l && l.tone === 'run') delete AX.live[key]; else if(l) l.busy = false;      // still "run" = they pressed Cancel
+  axList(); axBadges();
+}
+async function axUse(cid){
+  const key = 'card-' + cid; if((AX.live[key] || {}).busy) return;
+  AX.live[key] = {kind: 'card', busy: true, tone: 'run', head: 'Looking for the checkout page', next: 'One moment.'}; axList();
+  const g = axGhost(cid), hear = () => { const n = g.parentElement.querySelector('.sc-note'); if(!n) return; const t = n.textContent.replace(/^[⏳❌✅⚠️\s]+/u, '');
+    if(/asking the customer/i.test(t)) return axSay(key, {tone: 'run', head: 'Asking the customer', next: 'They hear the question on the phone. Wait for them to press 1.'});
+    if(/allowed it/i.test(t)) return axSay(key, {tone: 'run', head: 'They said yes', next: 'Filling the card in now.'});
+    const tone = /^✅/.test(n.textContent) ? 'ok' : /^⚠/.test(n.textContent) ? 'warn' : 'bad', m = tone === 'bad' && AX_DONE.find(x => x[0].test(t));
+    axSay(key, m ? {tone, head: m[2], next: m[3], detail: t, html: ''} : {tone, head: tone === 'ok' ? 'The card is filled in' : tone === 'warn' ? 'Part of the card is filled in' : 'The card was not filled in',
+      next: tone === 'ok' ? 'Check the total and place the order.' : '', html: tone === 'ok' ? '' : n.innerHTML.replace(/^\s*[⏳❌✅⚠️]+\s*/u, ''), detail: tone === 'ok' ? t : ''}); };
+  const mo = new MutationObserver(hear); mo.observe(g.parentElement, {childList: true, subtree: true, characterData: true});
+  try{ await scUse(cid, g); }catch(e){ axSay(key, {tone: 'bad', head: 'The card was not filled in', next: e.message}); }
+  hear(); mo.disconnect(); const l = AX.live[key]; if(l){ l.busy = false; axList(); } axCards();
+}
+function axHow(id){ const h = pvHow[id]; AX.live['pi-' + id] = {tone: 'run', head: 'Log in by hand with ' + h.user, next: h.method === 'account' ? 'On the website choose ' + h.with + '.' : 'The website sends a code by ' + (h.method === 'text' ? 'text' : 'email') + '. Ask the customer for it.'}; axList(); }
+function axMenu(id){ pvSetPwForm(id); }
+async function axSetSite(id){ const p = AX.logins.find(x => x.id === id); if(!p) return; await pvSetSite(axGhost(id, p.title)); try{ const r = await API.post('/api/personal-info/sites', {ids: AX.logins.map(x => x.id)}); pvSites = r.sites || pvSites; }catch(e){} axList(); }
+function axAdd(){
+  const el = document.getElementById('ax-add'), show = el.hidden; el.hidden = !show; document.getElementById('ax-addbtn').setAttribute('aria-expanded', show); if(!show) return;
+  const ph = axIs('phone'), go = (t, s, f) => `<button class="ax-pick" onclick="document.getElementById('ax-add').hidden=true;document.getElementById('ax-addbtn').setAttribute('aria-expanded','false');${f}"><b>${t}</b><span>${s}</span></button>`;
+  el.innerHTML = `<div class="ax-picks">${ph ? go('Login, by phone', 'They say the password on the secure line', 'pvPhoneAddForm()') : ''}${go('Login, typed by you', 'The password goes into the vault', 'piAddForm()')}
+    ${ph ? go('Card, by phone', 'They say the card on the secure line', "scByPhone(document.createElement('button'))") : ''}${go('Card, typed by you', 'On the vault\'s own page', "scAdd(document.createElement('button'))")}</div>`;
+}
+/* ── the log, in plain sentences ── */
+function axWhen(d){ if(!d) return ''; const t = new Date(d), n = new Date(); return t.toDateString() === n.toDateString() ? t.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : t.toLocaleDateString([], {month: 'short', day: 'numeric'}); }
+function axLog(){
+  const el = document.getElementById('ax-log'); if(!el || !AX.loaded) return;
+  const OUT = {ok: ['signed in to', 'It worked.', 'ok'], already_signed_in: ['pressed Sign in on', 'Someone was already signed in.', 'ok'], needs_code: ['signed in to', 'The website asked for a code.', 'warn'], wrong_password: ['tried to sign in to', 'The website said the password is wrong.', 'bad'],
+    captcha: ['tried to sign in to', 'The website showed a puzzle.', 'warn'], locked: ['tried to sign in to', 'The website locked the account.', 'bad'], no_field: ['tried to sign in to', 'The login box was not found.', 'bad'], value_rejected: ['tried to sign in to', 'The website did not take the password.', 'bad'],
+    unknown: ['tried to sign in to', 'Not clear if it worked.', 'warn'], blocked_domain: ['tried to sign in to', 'Refused: it was the wrong website.', 'bad'], aborted: ['started to sign in to', 'It stopped before it was finished.', '']};
+  const L = AX.fills.map(x => { const site = esc(x.site || 'a website'), who = esc(x.agent || 'Someone'), ev = (x.events || []).length ? ' Blocked: ' + [...new Set(x.events.map(e => PV_EVENT[e] || e))].join(', ') + '.' : '';
+      if(x.kind === 'show' || x.kind === 'copy') return {at: x.at, a: `${who} ${x.kind === 'show' ? 'opened' : 'copied'} the login "${site}"`, b: 'They could see the password.', c: 'warn'};
+      const o = OUT[x.outcome] || ['is signing in to', x.outcome ? esc(x.outcome) : 'No result yet.', '']; return {at: x.at, a: `${who} ${o[0]} ${site}`, b: o[1] + esc(ev), c: ev ? 'bad' : o[2], d: [x.reason, x.error_text && '“' + x.error_text + '”'].filter(Boolean).join(' ')}; })
+    .concat(AX.uses.map(u => { const f = (u.filled || []).length, e = (u.events || []).concat(u.manual || []); return {at: u.at, a: `${esc(u.agent || 'Someone')} used the ${esc(u.card || 'card')} on ${esc(u.host || 'a website')}`, b: f ? 'It was filled in.' : 'Nothing was filled in.', c: f ? 'ok' : 'warn', d: e.join('; ')}; }))
+    .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  const show = AX.all ? L : L.slice(0, 8);
+  el.innerHTML = (show.length ? show.map(x => `<div class="ax-ev"><time title="${esc(cuWhen(x.at))}">${axWhen(x.at)}</time><div><b>${x.a}</b><span class="${x.c}">${x.b}</span>${AX.all && x.d ? `<small>${esc(x.d)}</small>` : ''}</div></div>`).join('') : '<p class="ax-dim">Nothing yet.</p>')
+    + (AX.all ? '<button class="ax-link" onclick="AX.all=false;axFills()">Show only the latest</button>' : L.length > 8 || AX.fills.length >= 50 ? '<button class="ax-link" onclick="AX.all=true;axFills()">Show everything, with details</button>' : '');
+}
+function axOld(on){ try{ on === false ? localStorage.removeItem('ax_old') : localStorage.setItem('ax_old', '1'); }catch(e){} cuTab('other'); }
 
 /* ── Secure sign-in (ProClick Secure Fill extension) ─────────────────────
    "🔒 Sign in" next to a saved login fills it into the customer's website in
@@ -14779,6 +15036,7 @@ async function pvSetup(ids){
    password to the AI (the manager hears hold music), it is read back and saved
    in the vault, and the customer comes back. Sign in then uses it. */
 async function pvPhoneBadges(){
+  if(axOn()) return axBadges();
   if(!cuData) return;
   let r; try{ r = await API.get(`/api/customers/${cuData.account.id}/phone-pws`); }catch(e){ return; }
   const refs = (r && r.refs) || {};
@@ -14935,6 +15193,7 @@ async function bgLoad(set){
       : 'Turn on if the customer asked that agents may not send money from their bank without their OK.'}</div>`;
 }
 async function scLoad(){
+  if(axOn()) return axCards();
   const box = document.getElementById('sc-box');
   if(!box || !cuData) return;
   const aid = cuData.account.id;
@@ -15121,6 +15380,7 @@ async function scRemove(cardId, btn){
    then the result. The vault says "stuck" as soon as the extension stops
    reporting steps, so the note never hangs on "Signing in…". */
 function pvNote(btn, tone, text){
+  if(btn.dataset.ax) return axHear(btn.dataset.ax, tone, text);      // the new page shows it its own way
   let n = btn.parentElement && btn.parentElement.querySelector('.pv-note[data-pi="' + btn.dataset.pi + '"]');
   if(!n){
     n = document.createElement('div'); n.className = 'pv-note'; n.dataset.pi = btn.dataset.pi;

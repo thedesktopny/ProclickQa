@@ -78,7 +78,8 @@ def setup(s):
     @s.portal_or_manager
     def bank_switch_read(account_id):
         try:
-            return jsonify(dict(s._vault_call('GET', '/api/cms/bank/switch', params={'account_id': account_id}, timeout=8), manager=s._is_mgr()))
+            return jsonify(dict(s._vault_call('GET', '/api/cms/bank/switch', params={'account_id': account_id}, timeout=8), manager=s._is_mgr(),
+                                testing=(os.getenv('BANK_SCOPE') or 'managers').strip().lower() != 'all'))
         except Exception as e:
             return jsonify({'error': str(e)[:200]}), 400
 
@@ -86,6 +87,7 @@ def setup(s):
     @s.portal_manager_only
     def bank_switch_set(account_id):
         try:
-            return jsonify(dict(ask('/api/cms/bank/switch', {'account_id': account_id, 'on': (request.get_json(silent=True) or {}).get('on') is True}), manager=True))
+            return jsonify(dict(ask('/api/cms/bank/switch', {'account_id': account_id, 'on': (request.get_json(silent=True) or {}).get('on') is True}), manager=True,
+                                testing=(os.getenv('BANK_SCOPE') or 'managers').strip().lower() != 'all'))
         except Exception as e:
             return jsonify({'error': str(e)[:200]}), 400

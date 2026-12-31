@@ -7937,7 +7937,7 @@ def personal_info_sites():
     "Sign in" only when that website is open in the agent's browser."""
     import cms_db
     ids = [int(x) for x in (request.json or {}).get('ids', [])[:300] if str(x).isdigit()]
-    out, nopw, how = {}, [], {}
+    out, nopw, how, users = {}, [], {}, {}
     if ids:
         conn = cms_db._connect(); cu = conn.cursor()
         try:
@@ -7949,13 +7949,15 @@ def personal_info_sites():
                     if not _pi_parse(txt)[1]:
                         nopw.append(int(i))
                     p = _login_parts(txt)
+                    if p:                  # only from the separate boxes, where it can never be a password
+                        users[str(int(i))] = p['user']
                     if p and p['method'] != 'password':
                         how[str(int(i))] = {'method': p['method'], 'with': p['with'], 'user': p['user']}
                 except Exception:
                     pass
         finally:
             conn.close()
-    return jsonify({'sites': out, 'nopw': nopw, 'how': how, 'enabled': all(_vault_cfg())})
+    return jsonify({'sites': out, 'nopw': nopw, 'how': how, 'who': users, 'enabled': all(_vault_cfg())})
 
 
 @app.route('/api/personal-info/site-name', methods=['POST'])
@@ -9045,6 +9047,8 @@ def customer_card_by_phone(account_id):
 @app.route('/api/customers/<int:account_id>/ssn', methods=['GET'])
 @portal_or_manager
 def customer_ssn_status(account_id):
+    if not _is_mgr():                  # still being tested: managers and admins only
+        return jsonify({'ready': False})
     try:
         return jsonify(_vault_call('GET', '/api/cms/ssn-status', params={'account_id': account_id}))
     except Exception as e:
@@ -9052,7 +9056,7 @@ def customer_ssn_status(account_id):
 
 
 @app.route('/api/customers/<int:account_id>/ssn/fill', methods=['POST'])
-@portal_or_manager
+@portal_manager_only
 def customer_ssn_ticket(account_id):
     who = _who() or {}
     try:
@@ -14412,7 +14416,18 @@ def customer_profile_route(account_id):
         out['can_see_money'] = False
     else:
         out['can_see_money'] = True
+    if isinstance(out, dict):
+        out['access'] = _access_flags()
     return jsonify(out)
+
+
+def _access_flags():
+    """What the new Logins & cards page may show this person. Features still being tested are for managers
+    and admins only. ACCESS_VIEW (Azure): managers (default) = only they get the new page, all = everyone, off = nobody."""
+    mgr = _is_mgr()
+    view = (os.getenv('ACCESS_VIEW') or 'managers').strip().lower()
+    money = mgr or (os.getenv('BANK_SCOPE') or '').strip().lower() == 'all'
+    return {'view': view == 'all' or (view != 'off' and mgr), 'phone': mgr, 'money': money}
 
 
 @app.route('/api/customers/<int:account_id>/texts/delete', methods=['POST'])
@@ -17710,7 +17725,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'site-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'access-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
