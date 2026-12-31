@@ -157,7 +157,7 @@ _SHARED_LOCKS = {}
 _SHARED_GUARD = threading.Lock()
 
 
-# When a slightly older answer is at hand (up to 15 seconds past its time) it is
+# When a slightly older answer is at hand (up to behind_for seconds past its time) it is
 # given at once and ONE refresh runs behind it, so nobody stands in line for it.
 _SHARED_VERSION = [0]
 
@@ -170,14 +170,14 @@ def _shared_work(key, fn):
     return val
 
 
-def _shared(key, ttl, fn):
+def _shared(key, ttl, fn, behind_for=15):
     import copy as _copy
     hit = _SHARED.get(key)
     if hit and time.time() - hit[0] < ttl:
         return _copy.deepcopy(hit[1])
     with _SHARED_GUARD:
         lock = _SHARED_LOCKS.setdefault(key, threading.Lock())
-    if hit and time.time() - hit[0] < ttl + 15:
+    if hit and time.time() - hit[0] < ttl + behind_for:
         if lock.acquire(blocking=False):
             def behind():
                 try:
@@ -7914,8 +7914,13 @@ def _vault_call(method, path, body=None, params=None, timeout=12):
     url, key = _vault_cfg()
     if not url or not key:
         raise RuntimeError('Secure sign-in is not set up yet (VAULT_URL / VAULT_CMS_KEY).')
-    r = _rq.request(method, url + path, json=body, params=params, timeout=timeout,
-                    headers={'X-CMS-Key': key})
+    t0 = time.time()
+    try:
+        r = _rq.request(method, url + path, json=body, params=params, timeout=timeout,
+                        headers={'X-CMS-Key': key})
+    finally:
+        import cms_db
+        cms_db._note_time('VAULT ' + method + ' ' + path, time.time() - t0)
     try:
         j = r.json()
     except Exception:
@@ -13212,7 +13217,8 @@ def waiting_route():
     """How many callers are holding right now."""
     import cms_db
     try:
-        out = cms_db.waiting_now()
+        # every open screen asks this all day long: read once, given to all
+        out = _shared('waiting', 2, cms_db.waiting_now, 6)
         if not out.get('error'):
             still, gone, _feed = _split_hung_up(out['waiting'])
             out['waiting'] = still
@@ -14591,8 +14597,10 @@ def live_route():
     """The whole floor in one read — agents, calls in progress, and the feed."""
     import cms_db
     try:
-        out = _shared('live', 5, lambda: dict(cms_db.live_snapshot(),
-                                              as_of=datetime.utcnow().isoformat() + 'Z'))
+        # when the CMS database has a slow moment, the last picture (its time is on the
+        # page) is better than a screen that hangs
+        out = _shared('live', 8, lambda: dict(cms_db.live_snapshot(),
+                                              as_of=datetime.utcnow().isoformat() + 'Z'), 45)
         # never change the shared cached copy in place — work on our own
         out = dict(out)
         out['agents'] = _overlay_calls([dict(a) for a in (out.get('agents') or [])])
@@ -14631,7 +14639,7 @@ def agents_live_route():
     import cms_db
     try:
         out = dict(_shared('agents_live', 5, lambda: {
-            'agents': cms_db.agents_live(), 'as_of': datetime.utcnow().isoformat() + 'Z'}))
+            'agents': cms_db.agents_live(), 'as_of': datetime.utcnow().isoformat() + 'Z'}, 45))
         out['agents'] = _overlay_calls([dict(a) for a in (out.get('agents') or [])])
         out['phone_status_error'] = _AST_STATUS.get('error')
         return jsonify(out)
@@ -17650,7 +17658,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'speed-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'speed-2'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────
@@ -18573,7 +18581,7 @@ def speed_check():
                    key=lambda x: -x['avg_ms'])[:25]
     return jsonify({'worker': os.getpid(), 'threads': threading.active_count(),
                     'up_seconds': int(time.time() - _APP_STARTED_AT),
-                    'probes': probes, 'slowest_pages_on_average': paths,
+                    'probes': probes, 'slowest_pages_on_average': paths, 'slow_questions': cms_db.slow_questions(),
                     'recent_slow_requests': list(_SPEED['slow'])[-30:][::-1],
                     'notes_check': {'last': _NOTES_PASS.get('last'), 'result': _NOTES_PASS.get('last_result')}})
 

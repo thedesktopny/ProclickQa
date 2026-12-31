@@ -171,8 +171,10 @@ def _retrying(fn, attempts=3):
 # level as before. CMS_REUSE=0 in the app settings turns this off.
 import os as _os
 import queue as _queue
+import re as _re
 import threading as _threading
 import time as _time
+_re_times = _re.compile(r"\d+(?:\s*,\s*\d+)*|N?'[^']*'")
 _MS_IDLE = []
 _TIDY = _queue.SimpleQueue()     # safe even when a forgotten connection is closed by the garbage collector
 _TIDY_PID = 0
@@ -180,6 +182,63 @@ _MS_GUARD = _threading.RLock()
 _MS_KEEP = 10
 _READ_SETUP = ('SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; '
                'SET LOCK_TIMEOUT 15000; SET DEADLOCK_PRIORITY LOW')
+
+
+# How long each kind of question takes, for the speed check. Only the question's
+# own wording is kept (numbers taken out), never the values that go with it.
+_SQL_TIMES = {}
+
+
+def _note_time(what, seconds):
+    try:
+        k = _re_times.sub('#', ' '.join(str(what).split()))[:170]
+        t = _SQL_TIMES.get(k)
+        if t is None:
+            if len(_SQL_TIMES) >= 500:
+                return
+            t = _SQL_TIMES[k] = [0, 0, 0]
+        ms = int(seconds * 1000)
+        t[0] += 1; t[1] += ms; t[2] = max(t[2], ms)
+    except Exception:
+        pass
+
+
+def slow_questions(n=40):
+    rows = [{'question': k, 'count': v[0], 'avg_ms': v[1] // max(1, v[0]), 'max_ms': v[2],
+             'total_seconds': v[1] // 1000} for k, v in list(_SQL_TIMES.items())]
+    return sorted(rows, key=lambda x: -x['total_seconds'])[:n]
+
+
+class _TimedCursor(object):
+    __slots__ = ('_u',)
+
+    def __init__(self, u):
+        object.__setattr__(self, '_u', u)
+
+    def __getattr__(self, name):
+        return getattr(self._u, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._u, name, value)
+
+    def __iter__(self):
+        return iter(self._u)
+
+    def __next__(self):
+        return next(self._u)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self._u.close()
+
+    def execute(self, sql, *a, **k):
+        t = _time.time()
+        try:
+            return self._u.execute(sql, *a, **k)
+        finally:
+            _note_time(sql, _time.time() - t)
 
 
 class _PooledMs(object):
@@ -191,6 +250,9 @@ class _PooledMs(object):
 
     def __getattr__(self, name):
         return getattr(self._c, name)
+
+    def cursor(self, *a, **k):
+        return _TimedCursor(self._c.cursor(*a, **k))
 
     def __setattr__(self, name, value):
         setattr(self._c, name, value)
