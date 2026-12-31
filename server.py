@@ -157,6 +157,19 @@ _SHARED_LOCKS = {}
 _SHARED_GUARD = threading.Lock()
 
 
+# When a slightly older answer is at hand (up to 15 seconds past its time) it is
+# given at once and ONE refresh runs behind it, so nobody stands in line for it.
+_SHARED_VERSION = [0]
+
+
+def _shared_work(key, fn):
+    v = _SHARED_VERSION[0]
+    val = fn()
+    if v == _SHARED_VERSION[0]:           # not if someone clocked in or out meanwhile
+        _SHARED[key] = (time.time(), val)
+    return val
+
+
 def _shared(key, ttl, fn):
     import copy as _copy
     hit = _SHARED.get(key)
@@ -164,17 +177,40 @@ def _shared(key, ttl, fn):
         return _copy.deepcopy(hit[1])
     with _SHARED_GUARD:
         lock = _SHARED_LOCKS.setdefault(key, threading.Lock())
+    if hit and time.time() - hit[0] < ttl + 15:
+        if lock.acquire(blocking=False):
+            def behind():
+                try:
+                    _shared_work(key, fn)
+                except Exception as e:
+                    print('[shared] %s: %s' % (key, str(e)[:140]), flush=True)
+                finally:
+                    lock.release()
+            try:
+                threading.Thread(target=behind, daemon=True, name='shared-refresh').start()
+            except Exception:
+                lock.release()
+        return _copy.deepcopy(hit[1])
     with lock:
         hit = _SHARED.get(key)            # someone may have just done it
         if hit and time.time() - hit[0] < ttl:
             return _copy.deepcopy(hit[1])
-        val = fn()
-        _SHARED[key] = (time.time(), val)
-        return _copy.deepcopy(val)
+        return _copy.deepcopy(_shared_work(key, fn))
 
 
 def _shared_bust():
+    _SHARED_VERSION[0] += 1
     _SHARED.clear()
+
+
+def _together(*fns):
+    """Runs these at the same time and gives their answers in order. The first
+    error is raised, after all of them have finished."""
+    from concurrent.futures import ThreadPoolExecutor
+    from flask import copy_current_request_context
+    with ThreadPoolExecutor(max_workers=len(fns)) as ex:
+        jobs = [ex.submit(copy_current_request_context(f)) for f in fns]
+    return [j.result() for j in jobs]
 
 
 # ─── Call recordings: team leaders, QA, managers and admins only ─────────────
@@ -8007,8 +8043,8 @@ def _show_locked(account_id, ref):
 def _permission_body(account_id):
     """What the vault needs to know to check the customer's permission."""
     d = request.get_json(silent=True) or {}
-    main, allowed = _lock_numbers(account_id)
-    return {'manager': _is_mgr(), 'extension': _my_extension(), 'phones': _account_phones(account_id), 'main': main, 'allowed': allowed,
+    (main, allowed), ext, phones = _together(lambda: _lock_numbers(account_id), _my_extension, lambda: _account_phones(account_id))
+    return {'manager': _is_mgr(), 'extension': ext, 'phones': phones, 'main': main, 'allowed': allowed,
             'permission_id': int(d.get('permission_id') or 0) or None, 'override': d.get('override') is True}
 
 
@@ -8110,15 +8146,19 @@ def personal_info_signin(info_id):
         conn.commit(); conn.close()
     except Exception as e:
         return jsonify({'error': 'Could not record the sign-in, so it was not started. ' + str(e)[:120]}), 500
-    try:
-        verdict = check_credential_view(info['account_id'], info['title'], who)
-        if isinstance(verdict, dict) and verdict.get('blocked'):
-            return jsonify({'error': verdict['message'], 'blocked': True}), 403
-    except Exception as e:
-        print('[secure-signin] security check failed: ' + str(e)[:160])
+    def looked():
+        try:
+            return check_credential_view(info['account_id'], info['title'], who)
+        except Exception as e:
+            print('[secure-signin] security check failed: ' + str(e)[:160])
+
+    # both at the same time; nothing goes to the vault before the security check has answered
+    verdict, asked = _together(looked, lambda: _permission_body(info['account_id']))
+    if isinstance(verdict, dict) and verdict.get('blocked'):
+        return jsonify({'error': verdict['message'], 'blocked': True}), 403
     try:
         r = _vault_call('POST', '/api/cms/handoff', {
-            **_permission_body(info['account_id']),
+            **asked,
             'agent': who.get('name'), 'employee_id': who.get('employee_id'),
             'account_id': info['account_id'], 'title': info['title'], 'sites': sites,
             'username': user, 'password': pw, 'ref': 'pi:%d' % info_id}, timeout=20)
@@ -13277,8 +13317,11 @@ def call_flow_route():
     searching = bool(phone or ext or kind or name or days)
     minutes = days * 1440 if days else int(request.args.get('minutes') or 180)
     try:
-        out = cms_db.call_flow(minutes, limit=(100 if searching else 40),
-                               phone=phone, ext=ext, kind=kind, name=name)
+        def read():
+            return cms_db.call_flow(minutes, limit=(100 if searching else 40),
+                                    phone=phone, ext=ext, kind=kind, name=name)
+        # the plain view is the same for everyone and asked for all day long: read once, given to all
+        out = read() if searching else _shared('call_flow:%d' % minutes, 2, read)
     except Exception as e:
         return jsonify({'error': str(e)[:200], 'calls': []}), 400
     out['searching'] = searching
@@ -17607,7 +17650,7 @@ import time as _time_at_start
 _APP_STARTED_AT = _time_at_start.time()
 _APP_STARTED = datetime.now().isoformat()
 
-SERVER_BUILD = 'fast-allow-1'      # bump when you need to confirm a deploy landed
+SERVER_BUILD = 'speed-1'      # bump when you need to confirm a deploy landed
 
 
 # ─── Health check and a watchdog for stuck requests ─────────────────────────

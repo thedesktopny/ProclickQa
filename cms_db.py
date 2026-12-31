@@ -169,9 +169,13 @@ def _retrying(fn, attempts=3):
 # set back to the harmless read settings below — that same step proves it is
 # still alive, and a dead one is thrown away. Writes set their own isolation
 # level as before. CMS_REUSE=0 in the app settings turns this off.
+import os as _os
+import queue as _queue
 import threading as _threading
 import time as _time
 _MS_IDLE = []
+_TIDY = _queue.SimpleQueue()     # safe even when a forgotten connection is closed by the garbage collector
+_TIDY_PID = 0
 _MS_GUARD = _threading.RLock()
 _MS_KEEP = 10
 _READ_SETUP = ('SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; '
@@ -201,26 +205,13 @@ class _PooledMs(object):
         if self._done:
             return
         object.__setattr__(self, '_done', True)
-        c = self._c
-        try:
-            inner = getattr(c, '_conn', None)
-            if inner is not None and hasattr(inner, 'cancel'):
-                inner.cancel()            # drop any results nobody read
-            c.rollback()
-        except Exception:
-            try:
-                c.close()
-            except Exception:
-                pass
-            return
-        with _MS_GUARD:
-            if len(_MS_IDLE) < _MS_KEEP:
-                _MS_IDLE.append((c, _time.time()))
-                return
-        try:
-            c.close()
-        except Exception:
-            pass
+        # Tidying up is three trips to the CMS server; nobody has to wait for
+        # them, so a helper does it right after. If the helpers fall behind (or
+        # are not running) it is done here, as before.
+        if _TIDY_PID == _os.getpid() and _TIDY.qsize() < 8:
+            _TIDY.put(self._c)
+        else:
+            _tidy(self._c)
 
     def __del__(self):
         try:
@@ -229,12 +220,58 @@ class _PooledMs(object):
             pass
 
 
-def _from_shelf():
+def _tidy(c):
+    """Unfinished work rolled back, harmless read settings back on, onto the shelf."""
+    try:
+        inner = getattr(c, '_conn', None)
+        if inner is not None and hasattr(inner, 'cancel'):
+            inner.cancel()            # drop any results nobody read
+        c.rollback()
+        c.cursor().execute(_READ_SETUP)
+        with _MS_GUARD:
+            if len(_MS_IDLE) < _MS_KEEP:
+                _MS_IDLE.append((c, _time.time()))
+                return
+    except Exception:
+        pass
+    try:
+        c.close()
+    except Exception:
+        pass
+
+
+def _tidy_loop():
+    while True:
+        try:
+            _tidy(_TIDY.get())
+        except Exception as e:
+            print('[cms] tidy: ' + str(e)[:120])
+
+
+def _start_tidy():
+    global _TIDY_PID
+    if _TIDY_PID == _os.getpid():
+        return
+    with _MS_GUARD:
+        if _TIDY_PID == _os.getpid():
+            return
+        for i in range(4):
+            _threading.Thread(target=_tidy_loop, daemon=True, name='cms-tidy-%d' % i).start()
+        _TIDY_PID = _os.getpid()
+
+
+def _from_shelf(sure=False):
+    _start_tidy()
     while True:
         with _MS_GUARD:
             item = _MS_IDLE.pop() if _MS_IDLE else None
         if item is None:
-            return None
+            # very busy: tidy a waiting one here, which is quicker than a new login
+            try:
+                _tidy(_TIDY.get_nowait())
+            except _queue.Empty:
+                return None
+            continue
         c, since = item
         if _time.time() - since > 300:    # long unused: just start fresh
             try:
@@ -242,6 +279,9 @@ def _from_shelf():
             except Exception:
                 pass
             continue
+        # tidied and proven alive seconds ago; whatever SAVES something (sure) still checks first
+        if not sure and _time.time() - since < 20:
+            return _PooledMs(c)
         try:
             cu = c.cursor()
             cu.execute(_READ_SETUP)
@@ -253,7 +293,7 @@ def _from_shelf():
                 pass
 
 
-def _connect():
+def _connect(sure=False):
     """Opens a read-only-intent connection, working out the database kind if it
     was not specified. Once one works, that answer is reused."""
     global _DETECTED
@@ -261,7 +301,7 @@ def _connect():
         raise RuntimeError('CMS database settings are missing (CMS_DB_HOST / NAME / USER)')
     reuse = _DETECTED == 'mssql' and _os_env('CMS_REUSE', '1') != '0'
     if reuse:
-        got = _from_shelf()
+        got = _from_shelf(sure)
         if got is not None:
             return got
     errors = []

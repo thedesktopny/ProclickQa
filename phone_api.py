@@ -77,6 +77,13 @@ def _one(cu):
 
 
 def _call_by_uid(cu, uid):
+    # reports are about calls of the last minutes: look at the newest ones first,
+    # the whole history only when it is not there
+    cu.execute("""SELECT TOP 1 * FROM PhoneCallsLog
+                  WHERE Id > (SELECT MAX(Id) - 20000 FROM PhoneCallsLog) AND AstriskUniqId = %s ORDER BY Id""", (uid,))
+    r = _one(cu)
+    if r:
+        return r
     cu.execute('SELECT TOP 1 * FROM PhoneCallsLog WHERE AstriskUniqId = %s ORDER BY Id', (uid,))
     return _one(cu)
 
@@ -91,6 +98,7 @@ def _handle_old_live_call(cu, call_id, agent, picked_up_by, now):
         return
     cu.execute("""SELECT TOP 1 c.Id, c.DialStatus FROM PhoneCallsLog c
                   WHERE c.Agent = %s AND c.Ended IS NULL AND c.Id <> %s
+                    AND c.Id > (SELECT MAX(Id) - 20000 FROM PhoneCallsLog)
                     AND NOT EXISTS (SELECT 1 FROM CallTransferLog t WHERE t.CallId = c.Id)""",
                (ext, int(call_id or 0)))
     r = cu.fetchone()
@@ -104,24 +112,64 @@ def _handle_old_live_call(cu, call_id, agent, picked_up_by, now):
 
 def _handle_missed_resolved(cu, phone, call_id, extension, now):
     """Repository.HandleMissedCallsResolved — a call with this customer marks
-    their open missed calls (to the agent's companies) as reached."""
+    their open missed calls (to the agent's companies) as reached.
+
+    Found first WITHOUT locks, then marked by their Id: the search goes through
+    the whole call history, and doing it as one locking update made other calls
+    wait and the database kill some of them (Dec 26-28)."""
+    p10 = clean_phone(phone)
+    if not p10 or not extension:
+        return
+    cu.execute("""SELECT m.Id FROM PhoneCallsLog m
+                  WHERE (m.IsMissed = 1 OR m.DialStatus = 'AFTER HOURS')
+                    AND RIGHT(m.Phone, 10) = %s
+                    AND (m.MissedResolvedId IS NULL OR m.MissedResolvedId = 0)
+                    AND EXISTS (SELECT 1 FROM TableCompanies co
+                                JOIN EmployeeCompanyRelations r ON r.CompanyId = co.Id
+                                JOIN Employee e ON e.Id = r.EmployeeId
+                                WHERE e.Extension = %s
+                                  AND co.PhoneNumbers LIKE '%%' + m.CalledExtension + '%%')""",
+               (p10, str(extension)))
+    ids = [int(r[0]) for r in cu.fetchall()]
+    for i in range(0, len(ids), 200):
+        part = ids[i:i + 200]
+        cu.execute("""UPDATE PhoneCallsLog SET MissedResolvedId = %s, Modified = %s
+                      WHERE Id IN (""" + ', '.join(['%s'] * len(part)) + """)
+                        AND (MissedResolvedId IS NULL OR MissedResolvedId = 0)""",
+                   tuple([int(call_id), now] + part))
+
+
+def _missed_resolved_soon(phone, call_id, extension, now):
+    """In the background: the phone system does not need the answer, and the call does not wait for it."""
+    def run():
+        import time
+        for i in range(3):
+            conn = None
+            try:
+                conn = cms_db._connect(sure=True)
+                _handle_missed_resolved(conn.cursor(), phone, call_id, extension, now)
+                conn.commit()
+                return
+            except Exception as e:
+                print('[phone-api] missed-resolved: ' + str(e)[:160], flush=True)
+            finally:
+                if conn is not None:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                    conn.close()
+            time.sleep(2 * (i + 1))
+    threading.Thread(target=run, daemon=True, name='missed-resolved').start()
+
+
+def _own_read(fn, *a):
+    """One read on its own connection, so several can run at the same time."""
+    conn = cms_db._connect()
     try:
-        p10 = clean_phone(phone)
-        if not p10 or not extension:
-            return
-        cu.execute("""UPDATE m SET MissedResolvedId = %s, Modified = %s
-                      FROM PhoneCallsLog m
-                      WHERE (m.IsMissed = 1 OR m.DialStatus = 'AFTER HOURS')
-                        AND RIGHT(m.Phone, 10) = %s
-                        AND (m.MissedResolvedId IS NULL OR m.MissedResolvedId = 0)
-                        AND EXISTS (SELECT 1 FROM TableCompanies co
-                                    JOIN EmployeeCompanyRelations r ON r.CompanyId = co.Id
-                                    JOIN Employee e ON e.Id = r.EmployeeId
-                                    WHERE e.Extension = %s
-                                      AND co.PhoneNumbers LIKE '%%' + m.CalledExtension + '%%')""",
-                   (int(call_id), now, p10, str(extension)))
-    except Exception as e:
-        print('[phone-api] missed-resolved: ' + str(e)[:160], flush=True)
+        return fn(conn.cursor(), *a)
+    finally:
+        conn.close()
 
 
 def _queue_info(cu, uid, info, extension, now):
@@ -221,10 +269,13 @@ def _last_agent(cu, phone):
     """Repository.GetLastCall(phone, onlyPickedUp: true)"""
     if not phone:
         return ''
-    cu.execute("""SELECT TOP 1 PickedUpBy, Agent FROM PhoneCallsLog
-                  WHERE Phone LIKE %s AND (PickedUpBy IS NOT NULL OR Agent IS NOT NULL)
-                  ORDER BY Modified DESC""", ('%' + str(phone) + '%',))
-    r = cu.fetchone()
+    for newest in ('Id > (SELECT MAX(Id) - 50000 FROM PhoneCallsLog) AND ', ''):    # the newest calls first
+        cu.execute('SELECT TOP 1 PickedUpBy, Agent FROM PhoneCallsLog WHERE ' + newest
+                   + """Phone LIKE %s AND (PickedUpBy IS NOT NULL OR Agent IS NOT NULL)
+                      ORDER BY Modified DESC""", ('%' + str(phone) + '%',))
+        r = cu.fetchone()
+        if r:
+            break
     if not r:
         return ''
     return (r[1] if r[0] is None else r[0]) or ''
@@ -235,7 +286,7 @@ def _stop_recorder(extension):
     def run():
         try:
             import urllib.request, urllib.parse
-            conn = cms_db._connect(); cu = conn.cursor()
+            conn = cms_db._connect(sure=True); cu = conn.cursor()
             cu.execute("""SELECT TOP 1 n.Url FROM Ngrok n JOIN Employee e ON e.Id = n.EmployeeId
                           WHERE e.Extension = %s AND ISNULL(n.Url,'') <> '' ORDER BY e.Id DESC""", (extension,))
             r = cu.fetchone(); conn.close()
@@ -255,7 +306,7 @@ def start_call(d):
     if not uid:
         return None, 500
     now = _now_local()
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         vals = {f: _str(d, f) for f in TEXT_FIELDS}
@@ -272,6 +323,8 @@ def start_call(d):
                                 + ', '.join(['%s'] * len(cols)) + ')'), tuple(vals[c] for c in cols))
         r = cu.fetchone()
         new_id = int(r[0]) if r else None
+        conn.commit()                     # saved: the look-ups below hold nobody up
+        cu.execute('SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED')
         _handle_old_live_call(cu, new_id, vals.get('Agent'), vals.get('PickedUpBy'), now)
         conn.commit()
         if vals.get('IsOutbound') is False:
@@ -279,14 +332,17 @@ def start_call(d):
             # system says so explicitly (an unset value is not false in C#)
             _queue_info(cu, uid, 'START call', vals.get('PickedUpBy'), now)
         elif vals.get('IsOutbound') is True:
-            _handle_missed_resolved(cu, vals.get('Phone'), new_id,
-                                    vals.get('PickedUpBy') or vals.get('Agent'), now)
+            _missed_resolved_soon(vals.get('Phone'), new_id,
+                                  vals.get('PickedUpBy') or vals.get('Agent'), now)
         conn.commit()
         # the answer: who to ring, the caller's accounts, the last agent
         called = clean_phone(vals.get('CalledExtension'))
-        out = {'Extensions': _extensions(cu, called),
-               'Accounts': _find_accounts(cu, vals.get('Phone')),
-               'lastAgent': _last_agent(cu, vals.get('Phone'))}
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            accounts = ex.submit(_own_read, _find_accounts, vals.get('Phone'))
+            last = ex.submit(_own_read, _last_agent, vals.get('Phone'))
+            exts = _extensions(cu, called)
+        out = {'Extensions': exts, 'Accounts': accounts.result(), 'lastAgent': last.result()}
         return out, 200
     except Exception as e:
         try:
@@ -303,7 +359,7 @@ def update_call(d):
     """Repository.SaveUpdateCall"""
     uid = _str(d, 'AstriskUniqId')
     now = _now_local()
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         call = _call_by_uid(cu, uid) if uid else None
@@ -325,7 +381,7 @@ def update_call(d):
 def update_queue_call(d):
     """PhoneSystemController.UpdateQueueCall"""
     uid = _str(d, 'AstriskUniqId')
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         if uid:
@@ -343,7 +399,7 @@ def picked_up_call(d):
     """Repository.SaveCallPickedUp"""
     uid = _str(d, 'AstriskUniqId')
     now = _now_local()
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         call = _call_by_uid(cu, uid) if uid else None
@@ -355,8 +411,7 @@ def picked_up_call(d):
                    (pub, _str(d, 'DialStatus'), now, now, _str(d, 'RecordingFileUrl'), call['Id']))
         _handle_old_live_call(cu, call['Id'], call.get('Agent'), pub, now)
         conn.commit()
-        _handle_missed_resolved(cu, call.get('Phone'), call['Id'], pub, now)
-        conn.commit()
+        _missed_resolved_soon(call.get('Phone'), call['Id'], pub, now)
         return None, 200
     except Exception as e:
         print('[phone-api] PickedUpCall %s: %s' % (uid, str(e)[:200]), flush=True)
@@ -369,7 +424,7 @@ def end_call(d):
     """Repository.SaveCallEnd (+ the recorder stop from EndCall)"""
     uid = _str(d, 'AstriskUniqId') or ''
     now = _now_local()
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         call = _call_by_uid(cu, uid) if uid else None
@@ -422,7 +477,7 @@ def end_call(d):
 def voicemail(d):
     """Repository.SaveVoicemail"""
     uid = _str(d, 'AstriskUniqId')
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         call = _call_by_uid(cu, uid) if uid else None
@@ -439,7 +494,7 @@ def voicemail(d):
 def is_blocked_number(d):
     """PhoneSystemController.IsBlockedNumber"""
     n = str(_str(d, 'number') or '')
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SELECT COUNT(*) FROM BlockedNumbers WHERE RIGHT(Number,10) = %s', (n[-10:],))

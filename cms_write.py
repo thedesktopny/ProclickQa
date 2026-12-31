@@ -197,7 +197,7 @@ def create(table, values, who, dry_run=True):
               ', '.join(placeholders)))
     params = [clean[c] for c in clean]
 
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': table, 'action': 'create', 'values': clean,
            'dry_run': dry_run, 'sql': sql}
     try:
@@ -245,7 +245,7 @@ def delete_account_note(account_id, note_id, who):
     """Removes one account note (managers and admins). The full note is kept in
     our own audit log first, so a deletion can always be looked up and the
     text put back if it was a mistake."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': 'AccountNotes', 'action': 'delete', 'row_id': int(note_id),
            'dry_run': False}
     before = None
@@ -294,7 +294,7 @@ def update(table, row_id, values, who, dry_run=True):
            % (cms_db._safe(table), ', '.join(sets)))
     params = list(clean.values()) + [int(row_id)]
 
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': table, 'action': 'update', 'row_id': int(row_id),
            'values': clean, 'dry_run': dry_run, 'sql': sql}
     before = None
@@ -391,7 +391,7 @@ def adjust_minutes(account_id, minutes_added, reason, who, minutes_charged=0,
     if abs(minutes_added) > 100000 or abs(minutes_charged) > 100000:
         raise WriteRefused('That is far more than any real adjustment — check the number.')
 
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': 'Account+BalanceChangeLog', 'action': 'adjust_minutes',
            'account_id': account_id, 'dry_run': dry_run,
            'values': {'minutes_added': minutes_added, 'minutes_charged': minutes_charged,
@@ -468,7 +468,7 @@ def start_work(account_id, employee_id, call_id=None, dry_run=False):
     records would bill the wrong one.
     """
     account_id, employee_id = int(account_id), int(employee_id)
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': 'AccountWork', 'action': 'start_work',
            'account_id': account_id, 'dry_run': dry_run}
     try:
@@ -535,7 +535,7 @@ def pause_resume_work(work_id, pause, who):
     make the paused time impossible to add up.
     """
     work_id = int(work_id)
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': 'WorkPauses', 'action': ('pause' if pause else 'resume'),
            'work_id': work_id, 'dry_run': False}
     try:
@@ -606,7 +606,7 @@ def end_work(work_id, minutes_billed, note, who, task=None, dry_run=False):
     if minutes_billed > 1440:
         raise WriteRefused('That is more than a day of minutes — check the number.')
 
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': 'AccountWork', 'action': 'end_work', 'work_id': work_id,
            'dry_run': dry_run,
            'values': {'minutes_billed': minutes_billed, 'note': note[:120]}}
@@ -736,7 +736,7 @@ def send_text(account_id, message, who, media_url=None, to=None):
         raise WriteRefused('That is longer than a text can be (%d characters, limit 1600).'
                            % len(message))
 
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     cu = conn.cursor()
     cu.execute("""SELECT ISNULL(smsActivate,0), smsNumber, Phone, Mobile,
                          FirstName, LastName
@@ -981,7 +981,7 @@ def _send_later(body, account_id, our_number, their_number, message, media_url, 
                       waited_seconds=int(_tt.time() - started),
                       why='went out after BulkVS had said "not ready yet"')
             try:
-                c = cms_db._connect()
+                c = cms_db._connect(sure=True)
                 try:
                     k = c.cursor()
                     k.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -1012,7 +1012,7 @@ def _send_later(body, account_id, our_number, their_number, message, media_url, 
 def mark_texts_read(account_id, contact=None):
     """Once a conversation has been opened, its messages are no longer unread —
     just that conversation's, when a contact is given, as the old CMS does."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -1047,7 +1047,7 @@ def saved_cards(account_id):
     Only ever tokens — the card number itself is not in the database and never
     passes through here.
     """
-    conn = cms_db._connect(); cu = conn.cursor()
+    conn = cms_db._connect(sure=True); cu = conn.cursor()
     cu.execute("""SELECT TOP 20 Id, StripeCustomer, Brand, Last4, Created, LastUsed
                   FROM StripeCustomers WHERE AccountId = %s
                   ORDER BY ISNULL(LastUsed, Created) DESC""", (int(account_id),))
@@ -1078,7 +1078,7 @@ def company_info_save(item_id, key, value, who, secret=False):
         raise WriteRefused('The title is %d characters — the CMS keeps at most 50.' % len(key))
     if len(value) > 500:
         raise WriteRefused('The information is %d characters — the CMS keeps at most 500.' % len(value))
-    conn = cms_db._connect(); cu = conn.cursor()
+    conn = cms_db._connect(sure=True); cu = conn.cursor()
     out = {'table': 'CompanyInfo', 'action': 'add' if item_id is None else 'edit',
            'dry_run': False, 'values': {'title': key}}
     try:
@@ -1128,7 +1128,7 @@ def remove_card(account_id, card_id, who):
     customer can never be removed by mistake.
     """
     account_id = int(account_id); card_id = int(card_id)
-    conn = cms_db._connect(); cu = conn.cursor()
+    conn = cms_db._connect(sure=True); cu = conn.cursor()
     out = {'table': 'StripeCustomers', 'action': 'remove_card', 'account_id': account_id,
            'dry_run': False, 'values': {'card_id': card_id}}
     try:
@@ -1269,7 +1269,7 @@ def save_card(account_id, card_token, exp_month, exp_year, who,
     if not key:
         raise WriteRefused('Card payments are not set up here yet (CARDKNOX_KEY).')
 
-    conn = cms_db._connect(); cu = conn.cursor()
+    conn = cms_db._connect(sure=True); cu = conn.cursor()
     cu.execute("""SELECT FirstName, LastName, Phone FROM Account WHERE Id = %s""",
                (account_id,))
     a = cu.fetchone()
@@ -1385,7 +1385,7 @@ def buy_package(account_id, package_id, card_id, who, note=None, confirmed=False
     A package priced at zero is free minutes and skips the card entirely.
     """
     account_id, package_id = int(account_id), int(package_id)
-    conn = cms_db._connect(); cu = conn.cursor()
+    conn = cms_db._connect(sure=True); cu = conn.cursor()
 
     cu.execute("""SELECT FirstName, LastName, Phone, ISNULL(MinutesLeft,0)
                   FROM Account WHERE Id = %s""", (account_id,))
@@ -1581,7 +1581,7 @@ def give_free_minutes(account_id, minutes, reason, who):
     if not reason:
         raise WriteRefused('Give a reason — free minutes are looked at afterwards.')
 
-    conn = cms_db._connect(); cu = conn.cursor()
+    conn = cms_db._connect(sure=True); cu = conn.cursor()
     cu.execute("""SELECT FirstName, LastName, ISNULL(MinutesLeft,0)
                   FROM Account WHERE Id = %s""", (account_id,))
     a = cu.fetchone()
@@ -1658,7 +1658,7 @@ def _watch_for_trouble(account_id, customer, price, minutes, who, out):
         if price == 0 and minutes > 0:
             alerts.append(('free_minutes',
                            '%d free minutes given to %s' % (minutes, customer or account_id)))
-        conn = cms_db._connect(); cu = conn.cursor()
+        conn = cms_db._connect(sure=True); cu = conn.cursor()
         cu.execute("""SELECT COUNT(*) FROM PackageSold
                       WHERE AccountId = %s AND AmountPaid > 0
                         AND Created >= CAST(GETDATE() AS date)""", (int(account_id),))
@@ -1754,7 +1754,7 @@ def refund_payment(payment_id, reason, who, amount_cents=None):
     if not reason:
         raise WriteRefused('Give a reason — it is kept with the refund.')
 
-    conn = cms_db._connect(); cu = conn.cursor()
+    conn = cms_db._connect(sure=True); cu = conn.cursor()
     cu.execute("""SELECT ps.Id, ps.AccountId, ps.AmountPaid, ps.StripeChargeId,
                          ISNULL(ps.Refunded, 0), ps.PackageId, ps.Created, ps.Note,
                          p.Minutes, p.Currency, p.Name,
@@ -1909,7 +1909,7 @@ def lock_login(employee_id, reason, who=None):
     Deliberately does NOT delete anything or mark them as having left; a lock
     is reversible and a manager undoes it in a moment.
     """
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': 'AspNetUsers', 'action': 'lock_login', 'dry_run': False,
            'values': {'employee_id': employee_id, 'reason': reason[:200]}}
     try:
@@ -1962,7 +1962,7 @@ def lock_login(employee_id, reason, who=None):
 
 def unlock_login(employee_id, who=None):
     """Let somebody back in. Only a manager or admin reaches this."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': 'AspNetUsers', 'action': 'unlock_login', 'dry_run': False,
            'values': {'employee_id': employee_id}}
     try:
@@ -2017,7 +2017,7 @@ def set_password(new_password, who=None, user_id=None, employee_id=None, how='')
     if not aspnet_auth.verify_password(pw, new_hash):
         raise WriteRefused('The password could not be stored safely. Nothing was changed.')
 
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': 'AspNetUsers', 'action': 'set_password', 'dry_run': False,
            'values': {'employee_id': employee_id, 'how': how}}
     try:
@@ -2087,7 +2087,7 @@ def set_disabled(employee_id, disabled, who=None, reason=None):
     Both changes go in ONE transaction and are read back, so nobody is left
     'disabled' but still able to sign in.
     """
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': 'Employee', 'action': 'disable' if disabled else 'enable',
            'dry_run': False,
            'values': {'employee_id': employee_id,
@@ -2203,7 +2203,7 @@ def create_agent(fields, who, dry_run=True):
     if not aspnet_auth.verify_password(password, password_hash):
         raise WriteRefused('The password could not be stored safely. Nothing was saved.')
 
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     cu = conn.cursor()
     cu.execute('SELECT COUNT(*) FROM AspNetUsers WHERE UserName = %s OR Email = %s',
                (email, email))
@@ -2309,7 +2309,7 @@ def set_payment_type(employee_id, payment_type_id, who):
     previous value is logged, and the row is read back before "saved" is said.
     """
     employee_id = int(employee_id); payment_type_id = int(payment_type_id)
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': 'Employee', 'action': 'set_payment_type', 'row_id': employee_id,
            'values': {'PaymentTypeID': payment_type_id}, 'dry_run': False}
     try:
@@ -2528,7 +2528,7 @@ def phone_status_sync(apply=True):
     Returns what it found and changed."""
     if not asterisk_configured():
         return {'ok': False, 'error': 'ASTERISK_DB_HOST / USER not set'}
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         # DND counts only if it was turned on during the current clocked-in
@@ -2619,7 +2619,7 @@ def link_work_to_calls(last=None, batch=300):
     Works through the backlog (60 days) a batch at a time, then keeps up.
     Writes only AccountWork.PhoneCallId, and only where it was empty. Work
     left open for more than 12 hours is judged by its start alone."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'checked': 0, 'linked': 0}
     try:
         cu = conn.cursor()
@@ -2697,7 +2697,7 @@ def _close_orphan_calls():
         (an agent can't be on two calls), once it is 10+ minutes old;
       - any call still open after 3 hours.
     Ended = the row's last update (or its start), with a note saying so."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -2734,7 +2734,7 @@ def _log_phone_states(ast):
     ast = {k: v for k, v in (ast or {}).items() if k and v}
     if not ast:
         return {'logged': 0}
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         exts = list(ast)
@@ -2772,7 +2772,7 @@ def _refresh_live_summary():
     Tmp_LiveEmployeesStatusFinal — which the phone panel reads every 15 s.
     With the old CMS off (Nov 24 2026) nothing ran them, so agents who clocked
     in afterwards were missing and treated as out."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {}
     try:
         cu = conn.cursor()
@@ -2925,7 +2925,7 @@ def _ny_iso(dt):
 def clock_status(employee_id):
     """Where someone stands right now, from their latest EmployeeClocker row —
     and every break taken so far in this shift, so they can see the total."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SELECT FirstName, LastName, Extension FROM Employee WHERE Id = %s', (int(employee_id),))
@@ -3009,7 +3009,7 @@ def clock(employee_id, action, who, minutes=None, reason=None, logged_out_by=Non
     reason = (reason or '').strip()[:200] or None
     when = _now_local()
 
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     out = {'table': 'EmployeeClocker', 'action': 'clock_' + action, 'dry_run': False,
            'values': {'EmployeeId': int(employee_id), 'Status': status, 'BreakMinutes': mins,
                       'BreakReason': reason if action == 'break' else None}}
@@ -3050,7 +3050,7 @@ def clock(employee_id, action, who, minutes=None, reason=None, logged_out_by=Non
     try:
         d = dnd_state(employee_id)
         if d['on'] and action == 'out':
-            c2 = cms_db._connect()
+            c2 = cms_db._connect(sure=True)
             try:
                 _dnd_insert(c2, employee_id, 'END_NOT_DISTRUB', when, 'shift ended', d.get('type'))
                 out['dnd_ended'] = True
@@ -3084,7 +3084,7 @@ def clock(employee_id, action, who, minutes=None, reason=None, logged_out_by=Non
 
 def dnd_state(employee_id):
     """{'on': bool, 'since', 'note', 'type'} from the newest row."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute("""SELECT TOP 1 Status, Created, Note, TypeDND FROM NotDistrubStatus
@@ -3100,7 +3100,7 @@ def dnd_state(employee_id):
 
 def dnd_types():
     """The kinds of DND people actually use in the CMS, most used first."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute("""SELECT TOP 12 TypeDND, COUNT(*) FROM NotDistrubStatus
@@ -3165,7 +3165,7 @@ def dnd(employee_id, turn_on, who, reason=None, kind=None):
     when = _now_local()
     out = {'table': 'NotDistrubStatus', 'action': 'dnd_on' if turn_on else 'dnd_off', 'dry_run': False,
            'values': {'EmployeeID': int(employee_id), 'Note': reason or None, 'TypeDND': kind}}
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         out['row_id'] = _dnd_insert(conn, employee_id, 'NOT_DISTRUB' if turn_on else 'END_NOT_DISTRUB',
                                     when, reason or None, kind if turn_on else state.get('type'))
@@ -3550,7 +3550,7 @@ def _clearing_offs(hours=6):
 
 def static_numbers():
     """Numbers fixed to a campaign by hand: AccountSMS with StaticCompign = 1."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute("""SELECT SMSNumber, SMSCompaign, AccountID FROM AccountSMS
@@ -4183,7 +4183,7 @@ def _area_code(account_row_phone):
 
 def _number_in_cms(ten):
     """Is this number already ours — in the pool or on an account?"""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute("SELECT COUNT(*) FROM Account WHERE RIGHT(ISNULL(smsNumber,''), 10) = %s", (ten,))
@@ -4220,7 +4220,7 @@ def order_number(npa, who):
         got = _rec_tn(ans) if isinstance(ans, dict) else ''
         if not got:
             raise BulkVSError('BulkVS did not confirm the order: %s' % str(ans)[:160])
-        conn = cms_db._connect()
+        conn = cms_db._connect(sure=True)
         try:
             cu = conn.cursor()
             cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -4243,7 +4243,7 @@ def order_number(npa, who):
 def _take_spare(npa):
     """The oldest spare in this area code, removed from the pool and returned.
     Locked, so two agents can never be handed the same number."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -4283,7 +4283,7 @@ def activate_texting(account_id, who, npa=None):
     (the old CMS bought one and made the agent press the button again). Then
     buys a replacement so the pool stays topped up."""
     account_id = int(account_id)
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute("""SELECT smsNumber, ISNULL(smsActivate,0), Phone, Mobile, FirstName, LastName
@@ -4301,7 +4301,7 @@ def activate_texting(account_id, who, npa=None):
         # a number is still on the account, just switched off — switch it back
         # on rather than spend a new one, if BulkVS still has it
         if bv_record(current) is not None:
-            conn = cms_db._connect()
+            conn = cms_db._connect(sure=True)
             try:
                 cu = conn.cursor()
                 cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -4365,7 +4365,7 @@ def activate_texting(account_id, who, npa=None):
                     raise WriteRefused('Bought %s but could not take it from the pool. '
                                        'Look at SMS Numbers.' % bought_first)
             fallback = {'wanted': npa, 'used': fb, 'why': str(o.get('error') or '?')[:160]}
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -4379,7 +4379,7 @@ def activate_texting(account_id, who, npa=None):
             pass
         # put the number back so it is not lost
         try:
-            c2 = cms_db._connect(); k = c2.cursor()
+            c2 = cms_db._connect(sure=True); k = c2.cursor()
             k.execute('INSERT INTO SMSNumberTable ([%s], Created) VALUES (%%s, GETDATE())' % cms_db.pool_col(), (num,))
             c2.commit(); c2.close()
         except Exception:
@@ -4418,7 +4418,7 @@ def disable_texting(account_id, who):
     BulkVS (it is gone for good) and clears it from the account. If BulkVS
     will not release it, the account is left exactly as it was."""
     account_id = int(account_id)
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SELECT smsNumber, FirstName, LastName FROM Account WHERE Id = %s', (account_id,))
@@ -4443,7 +4443,7 @@ def disable_texting(account_id, who):
         _bv('DELETE', '/tnRecord?Number=' + num)
         _BV_ALL['records'] = None
         released = 'released at BulkVS'
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -4465,7 +4465,7 @@ def sms_health():
     from collections import Counter
     out = {'configured': bv_configured(), 'campaign_limit': CAMPAIGN_LIMIT, 'carrier_max': CARRIER_MAX, 'problems': []}
     statics = static_numbers()
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SELECT [%s], Created FROM SMSNumberTable ORDER BY Created' % cms_db.pool_col())
@@ -4623,7 +4623,7 @@ def sms_activity(fresh=False):
     if not fresh and _ACTIVITY['data'] is not None and _t.time() - _ACTIVITY['at'] < 600:
         return _ACTIVITY['data']
     statics = static_numbers()
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute("""SELECT RIGHT(AccountSMSNumber, 10),
@@ -4720,7 +4720,7 @@ def number_info(number):
         listed = next((r for r in _BV_ALL['records'] if _rec_is(r, ten)), None)
     rec = bv_record(ten, fresh=True)          # asked about this number directly
     camps = campaign_usage()
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute("""SELECT TOP 5 Id, FirstName, LastName, ISNULL(smsActivate,0) FROM Account
@@ -4804,7 +4804,7 @@ def number_info(number):
 
 def _set_static_row(ten, tcr, static):
     """Adds or updates this number on the CMS's static list (AccountSMS)."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -4934,7 +4934,7 @@ def record_personal_info_view(info_id, employee_id, reason=None):
     working whichever system the agent used."""
     if not employee_id:
         return None
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute("""SELECT TOP 1 Id FROM AccountWork
@@ -4974,7 +4974,7 @@ def add_personal_info(account_id, title, value, who):
         raise WriteRefused('The title is too long (limit 250 characters).')
     if len(value) > MAX_NOTE:
         raise WriteRefused('That is too long.')
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -5002,7 +5002,7 @@ def edit_personal_info(info_id, title, value, who):
     if len(title) > 250:
         raise WriteRefused('The title is too long (limit 250 characters).')
     before = cms_db.personal_info(info_id)
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -5024,7 +5024,7 @@ def edit_personal_info(info_id, title, value, who):
 
 def delete_personal_info(info_id, who):
     before = cms_db.personal_info(info_id)
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -5206,7 +5206,7 @@ def sweep_receipts_saved_as_texts():
     ("id:315350665 sub:001 dlvrd:001 … stat:DELIVRD err:000 text:Test"). Each one is moved into the
     receipts table and its row removed from the conversation. Only rows that are exactly such a
     notice (incoming, from Dec 20 2026 on) are touched."""
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     moved = 0
     try:
         cu = conn.cursor()
@@ -5345,7 +5345,7 @@ def delete_texts(account_id, ids, who):
     if len(ids) > 500:
         raise WriteRefused('At most 500 messages at a time.')
     marks = ', '.join(['%s'] * len(ids))
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -5427,7 +5427,7 @@ def hand_over_number(number, who, reason=None, give_new=True):
     reason = (reason or '').strip()
     if len(reason) < 3:
         raise WriteRefused('Write why — it is kept in the log.')
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -5486,7 +5486,7 @@ def remove_from_pool(number, who, reason=None):
     reason = (reason or '').strip()
     if len(reason) < 3:
         raise WriteRefused('Write why — it is kept in the log.')
-    conn = cms_db._connect()
+    conn = cms_db._connect(sure=True)
     try:
         cu = conn.cursor()
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
@@ -5579,7 +5579,7 @@ def _vault_fit(cu, table, column, value):
 
 def vault_counts():
     """How many values in each place are encrypted, still plain, or too long."""
-    conn = cms_db._connect(); cu = conn.cursor()
+    conn = cms_db._connect(sure=True); cu = conn.cursor()
     out = {}
     try:
         for table, (idc, col) in VAULT_TABLES.items():
@@ -5605,7 +5605,7 @@ def vault_sweep(company_secret, undo=False, limit=1500):
     if not _vault.enabled():
         return {'ok': False, 'error': _vault.key_problem()}
     done = {'encrypted': 0, 'decrypted': 0, 'rekeyed': 0, 'too_long': 0, 'unreadable': 0, 'skipped': 0}
-    conn = cms_db._connect(); cu = conn.cursor()
+    conn = cms_db._connect(sure=True); cu = conn.cursor()
     try:
         cu.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
         for table, (idc, col) in VAULT_TABLES.items():
