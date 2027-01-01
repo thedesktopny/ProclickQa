@@ -14801,7 +14801,7 @@ function axList(){
     portalIsManager ? `<button class="ax-btn ax-line ax-red" onclick="scRemove(${c.id}, this)">Remove this card</button>` : '')));
   rows.sort((a, b) => b.ready - a.ready);
   let html = rows.map(x => x.html).join('');
-  if(axIs('phone') && show('ssn')) html += `<div class="ax-row" id="ax-ssn" data-keep><div class="ax-in"><div class="ax-tile" aria-hidden="true">ID</div><div class="ax-nm"><b>Social Security number</b><span>Never saved. They say it on the secure line, and it is wiped after 30 minutes</span></div>
+  if(axIs('phone') && show('ssn')) html += `<div class="ax-row" id="ax-ssn" data-keep><div class="ax-in"><div class="ax-tile" aria-hidden="true">ID</div><div class="ax-nm"><b>Social Security number</b><span>Never saved. They say it on the secure line, it goes straight into the form that is open, and then it is erased</span></div>
       <div class="ax-st" id="ssn-st"></div><button class="ax-btn ax-line" onclick="ssnByPhone(this)">Ask by phone</button><button class="ax-btn ax-go" id="ssn-fill" style="display:none" onclick="ssnFill(this)">Fill it in</button><button class="ax-btn ax-line ax-red" id="ssn-erase" style="display:none" onclick="ssnErase()">Erase now</button></div></div>`;
   el.innerHTML = html || `<p class="ax-empty">${AX.f === 'card' ? 'No cards saved yet.' : 'Nothing saved for this customer yet.'} Press "Add login or card".</p>`;
   for(const id in keep){ const n = document.getElementById(id); if(n) n.replaceWith(keep[id]); }
@@ -15229,7 +15229,7 @@ async function scLoad(){
     <div style="border-top:1px solid var(--border);margin-top:14px;padding-top:12px;">
       <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
         <h2 class="payh" style="margin:0;">🪪 Social Security number</h2>
-        <span class="payhint" style="margin:0;">Never saved. The customer says it to the secure AI line; it can be filled for 30 minutes, then it is wiped.</span>
+        <span class="payhint" style="margin:0;">Never saved. The customer says it to the secure AI line; it goes straight into the form that is open, and then it is erased.</span>
       </div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;">
         ${(portalIsManager || portalIsAdmin) ? `<button class="cn-chip" onclick="ssnByPhone(this)" title="On the call with this customer: they say their SSN to the secure AI line (you hear hold music)">📞 SSN by phone</button>` : ''}
@@ -15279,22 +15279,24 @@ async function ssnStatus(){
 }
 async function ssnByPhone(btn){
   if(!cuData) return;
-  if(!confirm('You must be on the phone with this customer right now.\n\nTheir call goes to the secure AI line: they say their Social Security number to the AI (you hear hold music), then they come back to you. It is NOT saved — it can be filled for 30 minutes, then it is wiped.\n\nGo ahead?')) return;
+  if(!confirm('You must be on the phone with this customer right now.\n\nTheir call goes to the secure AI line: they say their Social Security number to the AI (you hear hold music), then they come back to you. First open the form with the Social Security box in Chrome. It is filled in there right away, and then erased. It is NOT saved.\n\nGo ahead?')) return;
   const st = document.getElementById('ssn-st');
   btn.disabled = true; const label = btn.textContent; btn.textContent = 'Moving the call…';
   let r; try{ r = await API.post(`/api/customers/${cuData.account.id}/ssn-by-phone`, {}); }catch(e){ r = {error: e.message}; }
   if(r.error){ st.textContent = '❌ ' + r.error; btn.disabled = false; btn.textContent = label; return; }
   st.dataset.keep = '1'; st.textContent = 'The customer is on the secure AI line — you will hear them again when it is done.';
   btn.textContent = 'With the AI…';
-  const until = Date.now() + 16 * 60 * 1000;
+  const until = Date.now() + 16 * 60 * 1000; let got = false;
   while(Date.now() < until){
     await new Promise(res => setTimeout(res, 2500));
     let x; try{ x = await API.get(`/api/personal-info/phone-password-status?id=${r.request_id}&account_id=${r.account_id}`); }catch(e){ continue; }
-    if(x.status === 'saved'){ st.textContent = '✅ Got it — press 🪪 Fill SSN on the form. Wiped in 30 minutes.'; break; }
+    if(x.status === 'saved'){ st.textContent = 'Filling it in…'; got = true; break; }
     if(x.status === 'failed'){ st.textContent = '❌ Not done: ' + (x.note || 'the AI could not get it'); break; }
     if(x.status === 'expired'){ st.textContent = '❌ Timed out.'; break; }
   }
   delete st.dataset.keep; btn.disabled = false; btn.textContent = label;
+  const fb = document.getElementById('ssn-fill');
+  if(got && fb) return ssnFill(fb);                 // straight into the form that is open
   setTimeout(ssnStatus, 4000);
 }
 async function ssnFill(btn){
@@ -15309,8 +15311,11 @@ async function ssnFill(btn){
   st.innerHTML = !x ? '❌ The Secure Fill extension did not answer. Is it installed and allowed in Incognito?'
     : x.error ? '❌ ' + esc(x.error)
     : !x.host ? '❌ The Secure Fill extension lost its link to this page (it was just updated) — press F5, then Fill SSN again.'
-    : (x.filled ? '✅ Filled on <b>' + esc(x.host) + '</b> (shown as dots).' : '⚠️ Found the box on ' + esc(x.host) + ' but it did not keep it — right-click the box → <b>ProClick SSN</b>.');
-  setTimeout(() => { delete st.dataset.keep; }, 15000);
+    : (x.filled ? '✅ Filled on <b>' + esc(x.host) + '</b> (shown as dots) and erased.' : '⚠️ Found the box on ' + esc(x.host) + ' but it did not keep it — right-click the box → <b>ProClick SSN</b> (works for 5 minutes).');
+  if(x && x.error) st.innerHTML += ' Open the form and press Fill again. It is erased after 5 minutes.';
+  setTimeout(() => { delete st.dataset.keep; ssnStatus(); }, 15000);
+  if(x && x.filled) for(const i of ['ssn-fill', 'ssn-erase']){ const e = document.getElementById(i); if(e) e.style.display = 'none'; }
+  else { const e = document.getElementById('ssn-fill'), g = document.getElementById('ssn-erase'); if(e) e.style.display = ''; if(g) g.style.display = ''; }
 }
 async function ssnErase(){
   if(!cuData) return;
